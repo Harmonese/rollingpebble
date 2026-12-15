@@ -83,8 +83,12 @@ def install_runtime(data_dir: Path, profile: str = "auto", skip_doctor: bool = F
         command = [str(executable), "-m", "pip", "install", "--no-index", "--no-cache-dir", "--only-binary=:all:",
                    "--require-hashes", "--find-links", str(resources / "wheels"),
                    "-r", str(resources / ("vocals.txt" if vocals else "requirements.txt"))]
+        if previous.get("bundle_fingerprint") not in (None, fingerprint):
+            # Development snapshots (and rebuilt wheels) may share a version.
+            # pip's version-only check must not retain the previous wheel bytes.
+            command.append("--force-reinstall")
         def check_runtime(language="en", audio_mode=None):
-            checked = subprocess.run([str(executable), "-m", "pyroller", "doctor", "--json", "--cache-dir",
+            checked = subprocess.run([str(executable), "-m", "pyroller", "doctor", "--no-config", "--alignment-backend", "whisper", "--json", "--cache-dir",
                                      str(layout.engine_root),
                                      "--audio-mode", audio_mode or ("vocals" if vocals else "mix"), "--language", language],
                                     capture_output=True, text=True, env=env, timeout=120)
@@ -129,7 +133,10 @@ def install_runtime(data_dir: Path, profile: str = "auto", skip_doctor: bool = F
             raise RuntimeError("Engine runtime check failed")
         subprocess.run([str(executable), "-m", "pip", "check"], env=env, check=True)
         payload.update(pyroller_version=doctor.get("engine_version"), doctor_report=doctor,
-                       pyroller_source="bundled:py-roller==0.10.3", last_doctor_status="ok" if doctor.get("runtime_ok") else "failed")
+                       pyroller_source="bundled:py-roller==0.11.0", last_doctor_status="ok" if doctor.get("runtime_ok") else "failed")
+        manifest = json.loads((resources / "manifest.json").read_text()) if (resources / "manifest.json").exists() else {}
+        if str(manifest.get("source", "")).startswith("local-sha256:"):
+            payload["pyroller_source"] = manifest["source"]
         if not doctor.get("runtime_ok") or not compatible(doctor.get("engine_version")):
             raise RuntimeError("Engine runtime check failed")
         payload["last_install_status"] = "ok"

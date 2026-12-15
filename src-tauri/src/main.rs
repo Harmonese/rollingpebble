@@ -1,6 +1,9 @@
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
 mod external_links;
+#[cfg(target_os = "macos")]
+mod external_player;
+mod text_export;
 
 use std::{
     env,
@@ -16,6 +19,7 @@ use std::{
 };
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use text_export::save_lrc_file;
 
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
@@ -107,9 +111,21 @@ mod exit_tests {
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    use external_player::external_player;
+    #[cfg(not(target_os = "macos"))]
+    #[tauri::command]
+    fn external_player() -> bool {
+        false
+    }
     tauri::Builder::default()
         .manage(ExitState::default())
-        .invoke_handler(tauri::generate_handler![workspace_ready, workspace_exit_reply])
+        .invoke_handler(tauri::generate_handler![
+            workspace_ready,
+            workspace_exit_reply,
+            save_lrc_file,
+            external_player
+        ])
         .setup(|app| {
             let port = pick_port()?;
             let mut child = start_backend(port, app.handle())?;
@@ -121,7 +137,12 @@ fn main() {
             app.manage(BackendState(Mutex::new(Some(child))));
 
             let url = format!("http://127.0.0.1:{port}");
-            app.add_capability(format!(r#"{{"identifier":"workspace-exit","windows":["main"],"remote":{{"urls":["{url}"]}},"permissions":["allow-workspace-ready","allow-workspace-exit-reply"]}}"#))?;
+            app.add_capability(format!(r#"{{"identifier":"workspace-exit","windows":["main"],"remote":{{"urls":["{url}"]}},"permissions":["allow-workspace-ready","allow-workspace-exit-reply","allow-save-lrc-file"]}}"#))?;
+            #[cfg(target_os = "macos")]
+            {
+                app.manage(external_player::Listener::default());
+                app.add_capability(format!(r#"{{"identifier":"external-player","windows":["main"],"remote":{{"urls":["{url}"]}},"permissions":["allow-external-player"]}}"#))?;
+            }
             let navigation_app = app.handle().clone();
             let popup_app = app.handle().clone();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))
@@ -177,6 +198,8 @@ fn main() {
                 event,
                 tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
             ) {
+                #[cfg(target_os = "macos")]
+                app_handle.state::<external_player::Listener>().stop(None);
                 if let Some(state) = app_handle.try_state::<BackendState>() {
                     stop_backend(&state);
                 }

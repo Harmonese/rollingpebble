@@ -1,263 +1,134 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useReducer } from "react";
 import { convertTimeToTag } from "../../domain/lyrics/lyricsDocument.js";
-import { useAudio } from "../../hooks/useAudio.js";
-import { appContext, AppContextBits } from "../../shared/appContext.js";
-import {
-    AudioActionType,
-    type AudioState,
-    audioStatePubSub,
-    currentTimePubSub,
-} from "../../shared/audioPlaybackEvents.js";
+import { appContext } from "../../shared/appContext.js";
+import { audioStatePubSub } from "../../shared/audioPlaybackEvents.js";
 import { PLAYBACK_LOG_LIMIT, playbackRateFromLog, playbackRateToLog } from "../../shared/playbackRate.js";
 import { Forward5sSVG, PauseSVG, PlaySVG, Replay5sSVG } from "../../ui/icons.js";
+import { DeferredSlider } from "./DeferredSlider.js";
+import { usePlayback } from "./usePlayback.js";
 import { Waveform } from "./Waveform.js";
 
-interface ISliderProps {
-    min: number;
-    max: number;
-    step?: string | number;
-    value: number;
-    onInput: (event: React.ChangeEvent<HTMLInputElement>) => void;
-    className: string;
-}
-
-const Slider: React.FC<ISliderProps> = ({ min, max, step, value, onInput, className }) => {
-    const total = max - min || 1;
-    const percent = (value - min) / total;
-
-    return (
-        <div className={`slider ${className}-slider`}>
-            <progress value={percent} />
-            <input
-                type="range"
-                className={className}
-                aria-label={className}
+export const AudioPlayer: React.FC<{ lang: Language }> = ({ lang }) => {
+    const audio = usePlayback();
+    const { prefState } = useContext(appContext);
+    const [, refresh] = useReducer(n => n + 1, 0);
+    const external = audio.external;
+    useEffect(() => {
+        const off = audio.subscribe(Symbol(), () => refresh());
+        const state = audioStatePubSub.sub(Symbol(), () => refresh());
+        return () => {
+            off();
+            state();
+        };
+    }, [audio, external]);
+    const waveform = !external && prefState.showWaveform && Boolean(audio.src);
+    const slider = (
+        name: string,
+        min: number,
+        max: number,
+        value: number,
+        disabled: boolean,
+        change: (v: number) => Promise<boolean> | void,
+    ) => external
+        ? (
+            <DeferredSlider
+                key={`${audio.sourceKey}:${name}`}
+                name={name}
                 min={min}
                 max={max}
-                step={step}
                 value={value}
-                onInput={onInput}
+                disabled={disabled}
+                sourceKey={audio.sourceKey}
+                currentSource={() => audio.sourceKey}
+                canCommit={() => name === "timeline" ? audio.ready : audio.rateEnabled}
+                commit={change}
             />
-        </div>
-    );
-};
-
-const supportsWaveformPreview = (src: string): boolean => {
-    if (src.startsWith("blob:")) return true;
-    try {
-        const url = new URL(src, window.location.href);
-        return url.origin === window.location.origin && url.pathname.startsWith("/api/projects/");
-    } catch {
-        return false;
-    }
-};
-
-const TimeLine: React.FC<{ duration: number; paused: boolean }> = ({ duration, paused }) => {
-    const audio = useAudio();
-    const self = useRef(Symbol(TimeLine.name));
-    const [currentTime, setCurrentTime] = useState(audio.currentTime);
-    const [rate, setRate] = useState(audio.playbackRate);
-    const [localAudioMode, setLocalAudioMode] = useState(false);
-
-    useEffect(() => {
-        return audioStatePubSub.sub(self.current, (data) => {
-            switch (data.type) {
-                case AudioActionType.rateChange: {
-                    setRate(data.payload);
-                    break;
-                }
-                case AudioActionType.getDuration: {
-                    setLocalAudioMode(supportsWaveformPreview(audio.src));
-                    break;
-                }
-            }
-        });
-    }, []);
-
-    useEffect(() => {
-        if (paused) {
-            // update the value once when paused to reflect the exact time
-            setCurrentTime(audio.currentTime);
-            // paused but user changing the time
-            return currentTimePubSub.sub(self.current, (data) => {
-                setCurrentTime(data);
-            });
-        } else {
-            const id = setInterval(() => {
-                setCurrentTime(audio.currentTime);
-            }, 100 / rate); // redraw the waveform cursor faster
-
-            return (): void => {
-                clearInterval(id);
-            };
-        }
-    }, [paused, rate]);
-
-    const rafId = useRef(0);
-
-    const onInput = useCallback((ev: React.ChangeEvent<HTMLInputElement>) => {
-        if (rafId.current) {
-            cancelAnimationFrame(rafId.current);
-        }
-
-        const value = ev.target.value;
-
-        rafId.current = requestAnimationFrame(() => {
-            const time = Number.parseInt(value, 10);
-            setCurrentTime(time);
-            audio.currentTime = time;
-        });
-    }, []);
-
-    const onSeek = useCallback((time: number) => {
-        if (rafId.current) {
-            cancelAnimationFrame(rafId.current);
-        }
-
-        rafId.current = requestAnimationFrame(() => {
-            setCurrentTime(time);
-            audio.currentTime = time;
-        });
-    }, []);
-
-    const { prefState } = useContext(appContext, AppContextBits.prefState);
-
-    const showWaveform = prefState.showWaveform && localAudioMode;
-
-    const fixed = showWaveform ? prefState.fixed : 0;
-
-    const durationTimeTag = useMemo(() => {
-        return duration ? " / " + convertTimeToTag(duration, fixed, false) : false;
-    }, [duration, fixed]);
-
+        )
+        : (
+            <div className={`slider ${name}-slider`}>
+                <progress value={(value - min) / (max - min || 1)} />
+                <input
+                    type="range"
+                    className={name}
+                    aria-label={name}
+                    min={min}
+                    max={max}
+                    step="any"
+                    value={value}
+                    disabled={disabled}
+                    onInput={event => change(Number(event.currentTarget.value))}
+                />
+            </div>
+        );
     return (
-        <>
-            <time>
-                {convertTimeToTag(currentTime, fixed, false)}
-                {durationTimeTag}
-            </time>
-            {showWaveform
-                ? (
-                    <div className="slider waveform-container">
-                        <Waveform value={currentTime} onSeek={onSeek} />
-                    </div>
-                )
-                : (
-                    <Slider
-                        min={0}
-                        max={duration}
-                        step={1}
-                        value={currentTime}
-                        className="timeline"
-                        onInput={onInput}
-                    />
-                )}
-        </>
-    );
-};
-
-const RateSlider: React.FC<{ lang: Language }> = ({ lang }) => {
-    const audio = useAudio();
-    const self = useRef(Symbol(RateSlider.name));
-
-    const [playbackRate, setPlaybackRate] = useState(audio.playbackRate);
-
-    useEffect(() => {
-        return audioStatePubSub.sub(self.current, (data: AudioState) => {
-            if (data.type === AudioActionType.rateChange) {
-                setPlaybackRate(data.payload);
-            }
-        });
-    }, []);
-
-    const playbackRateSliderValue = useMemo(() => {
-        return playbackRateToLog(playbackRate);
-    }, [playbackRate]);
-
-    const onPlaybackRateChange = useCallback((ev: React.ChangeEvent<HTMLInputElement>) => {
-        const value = playbackRateFromLog(Number.parseFloat(ev.target.value));
-        setPlaybackRate(value);
-        audio.playbackRate = value;
-    }, []);
-
-    const onPlaybackRateReset = useCallback(() => {
-        audio.playbackRate = 1;
-    }, []);
-
-    return (
-        <>
-            <button className="ripple glow" title={lang.audio.resetRate} onClick={onPlaybackRateReset}>
-                {"X "}
-                {playbackRate.toFixed(2)}
-            </button>
-
-            <Slider
-                className="playbackrate"
-                min={-PLAYBACK_LOG_LIMIT}
-                max={PLAYBACK_LOG_LIMIT}
-                step="any"
-                value={playbackRateSliderValue}
-                onInput={onPlaybackRateChange}
-            />
-        </>
-    );
-};
-
-export const AudioPlayer: React.FC<{ lang: Language }> = ({ lang }) => {
-    const audio = useAudio();
-    const self = useRef(Symbol(AudioPlayer.name));
-
-    const [paused, setPaused] = useState(audio.paused);
-
-    const [duration, setDuration] = useState(audio.duration);
-
-    useEffect(() => {
-        return audioStatePubSub.sub(self.current, (data: AudioState) => {
-            switch (data.type) {
-                case AudioActionType.getDuration: {
-                    setDuration(data.payload);
-                    setPaused(audio.paused);
-                    break;
-                }
-                case AudioActionType.pause: {
-                    setPaused(data.payload);
-                    break;
-                }
-            }
-        });
-    }, []);
-
-    const onReplay5s = useCallback((ev: React.MouseEvent<HTMLButtonElement>) => {
-        audio.step(ev, -5);
-    }, []);
-
-    const onForward5s = useCallback((ev: React.MouseEvent<HTMLButtonElement>) => {
-        audio.step(ev, 5);
-    }, []);
-
-    const onPlayPauseToggle = useCallback(() => {
-        audio.toggle();
-    }, []);
-
-    return (
-        <section className={"lrc-audio" + (paused ? "" : " playing")}>
-            <button className="ripple glow" title={lang.audio.replay5s} onClick={onReplay5s} disabled={!duration}>
+        <section className={`lrc-audio${audio.paused ? "" : " playing"}`}>
+            <button
+                className="ripple glow"
+                title={lang.audio.replay5s}
+                disabled={!audio.ready}
+                onClick={ev => audio.step(ev, -5)}
+            >
                 <Replay5sSVG />
             </button>
             <button
                 className="ripple glow"
-                title={paused ? lang.audio.play : lang.audio.pause}
-                disabled={!duration}
-                onClick={onPlayPauseToggle}
+                title={audio.paused ? lang.audio.play : lang.audio.pause}
+                disabled={!audio.ready}
+                onClick={() => audio.toggle()}
             >
-                {paused ? <PlaySVG /> : <PauseSVG />}
+                {audio.paused ? <PlaySVG /> : <PauseSVG />}
             </button>
-            <button className="ripple glow" title={lang.audio.forward5s} onClick={onForward5s} disabled={!duration}>
+            <button
+                className="ripple glow"
+                title={lang.audio.forward5s}
+                disabled={!audio.ready}
+                onClick={ev => audio.step(ev, 5)}
+            >
                 <Forward5sSVG />
             </button>
-
-            <TimeLine duration={duration} paused={paused} />
-            <RateSlider lang={lang} />
+            <time
+                style={{
+                    minWidth: `${
+                        Math.max(5, convertTimeToTag(audio.duration, waveform ? prefState.fixed : 0, false).length) * 2
+                        + 3
+                    }ch`,
+                }}
+            >
+                {convertTimeToTag(audio.displayTime, waveform ? prefState.fixed : 0, false)} /{" "}
+                {convertTimeToTag(audio.duration, waveform ? prefState.fixed : 0, false)}
+            </time>
+            {waveform
+                ? (
+                    <div className="slider waveform-container">
+                        <Waveform
+                            value={audio.currentTime}
+                            onSeek={time => {
+                                audio.currentTime = time;
+                            }}
+                        />
+                    </div>
+                )
+                : slider("timeline", 0, audio.duration, audio.displayTime, !audio.ready, value => audio.seek(value))}
+            <button
+                className="ripple glow"
+                title={lang.audio.resetRate}
+                disabled={!audio.rateEnabled}
+                onClick={() => {
+                    audio.playbackRate = 1;
+                }}
+            >
+                X {audio.playbackRate.toFixed(2)}
+            </button>
+            {slider(
+                "playbackrate",
+                -PLAYBACK_LOG_LIMIT,
+                PLAYBACK_LOG_LIMIT,
+                playbackRateToLog(audio.playbackRate),
+                !audio.rateEnabled,
+                value => {
+                    audio.playbackRate = playbackRateFromLog(value);
+                },
+            )}
         </section>
     );
 };

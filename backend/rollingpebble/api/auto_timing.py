@@ -1,20 +1,78 @@
-from fastapi import APIRouter, HTTPException
+import sys
+
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from rollingpebble.api.context import service_call
 from rollingpebble.auto_timing.contracts import AppliedRequest, BatchRequest, DraftUpdate, ModelAction, RunRequest
 from rollingpebble.auto_timing.service import audio_identity
+from rollingpebble.auto_timing.llm import KeyUpdate, TestConnection, ConnectionTester, address
 from rollingpebble.auto_timing.store import ACTIVE, now
 from rollingpebble.storage.files import resolve_audio_path
 
 
 def create_auto_timing_router(services):
-    router = APIRouter(prefix="/api/auto-timing")
+    def origin(request: Request):
+        if "/llm/" in request.url.path and request.url.hostname not in {"127.0.0.1", "localhost", "::1", services.settings.host}:
+            raise HTTPException(403, detail={"code": "translation.origin"})
+        supplied = request.headers.get("origin")
+        allowed = {str(request.base_url).rstrip("/")}
+        if not getattr(sys, "frozen", False):
+            allowed.update({"http://127.0.0.1:5173", "http://localhost:5173"})
+        if request.headers.get("sec-fetch-site") == "cross-site" or (supplied and supplied not in allowed):
+            raise HTTPException(403, detail={"code": "translation.origin"})
+        if "/llm/" in request.url.path and request.method != "GET" and request.headers.get("x-rollingpebble-client") != "auto-timing":
+            raise HTTPException(403, detail={"code": "translation.origin"})
+
+    router = APIRouter(prefix="/api/auto-timing", dependencies=[Depends(origin)])
     service = services.auto_timing
+    tester = ConnectionTester(service.credentials)
+    service.connection_tester = tester
+
+    @router.post("/llm/test")
+    async def test_connection(body: TestConnection):
+        return service_call(lambda: tester.start(body))
+
+    @router.get("/llm/test/{ident}")
+    async def test_status(ident: str):
+        return service_call(lambda: tester.get(ident))
+
+    @router.post("/llm/test/{ident}/cancel")
+    async def cancel_test(ident: str):
+        return await tester.cancel(ident)
+
+    def key_report(base_url):
+        target = address(base_url)
+        return {"has_key": bool(service.credentials.get(target)),
+                "key_persistent": service.credentials.persistence.get(target, True)}
+
+    @router.get("/llm/key")
+    def get_key(base_url: str):
+        return service_call(lambda: key_report(base_url))
+
+    @router.put("/llm/key")
+    def put_key(body: KeyUpdate):
+        def save():
+            target = address(body.base_url)
+            if any(c in body.api_key for c in "\r\n"):
+                raise ValueError("Invalid API key")
+            service.credentials.set(target, body.api_key)
+            return key_report(target)
+        return service_call(save)
 
     @router.post("/preflight")
     def preflight(request: RunRequest):
         return service_call(lambda: service.preflight(request))
+
+    @router.post("/requirements")
+    def requirements(request: BatchRequest):
+        def inspect():
+            required = []
+            for project_id in request.project_ids:
+                plan = service.preflight(RunRequest(project_id=project_id, options=request.options), check_models=False)
+                required.extend(plan["required_models"])
+            return {"kinds": list(dict.fromkeys(required))}
+        return service_call(inspect)
 
     @router.post("/runs")
     def start(request: RunRequest):

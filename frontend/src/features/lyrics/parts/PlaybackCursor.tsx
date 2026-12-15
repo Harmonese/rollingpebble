@@ -1,13 +1,19 @@
-import { convertTimeToTag } from "../../../domain/lyrics/lyricsDocument.js";
 import { useEffect, useRef, useState } from "react";
-import { AudioActionType, audioStatePubSub, currentTimePubSub } from "../../../shared/audioPlaybackEvents.js";
+import { convertTimeToTag } from "../../../domain/lyrics/lyricsDocument.js";
 import { useAudio } from "../../../hooks/useAudio.js";
+import { AudioActionType, audioStatePubSub, currentTimePubSub } from "../../../shared/audioPlaybackEvents.js";
+import { ExternalPosition, useExternalPlayer } from "../../audio/ExternalPlayer.js";
 
 interface IPlaybackCursorProps {
     fixed: Fixed;
 }
 
 export const PlaybackCursor: React.FC<IPlaybackCursorProps> = ({ fixed }) => {
+    const active = useExternalPlayer()?.active;
+    return active ? <ExternalPosition fixed={fixed} /> : <LocalPlaybackCursor fixed={fixed} />;
+};
+
+const LocalPlaybackCursor: React.FC<IPlaybackCursorProps> = ({ fixed }) => {
     const self = useRef(Symbol(PlaybackCursor.name));
     const audio = useAudio();
 

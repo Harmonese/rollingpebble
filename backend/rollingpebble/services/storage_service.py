@@ -55,7 +55,7 @@ class StorageService:
     def clear_cache(self):
         paths = [self.layout.cache_root / name for name in
                  ("pip", "xdg", "torch", "huggingface", "jobs", "temporary", "model-downloads")]
-        paths += [self.layout.engine_root / name for name in ("ctc", "whisper", "separation")]
+        paths += [self.layout.engine_root / name for name in ("ctc", "whisper", "llm", "separation")]
         for path in paths:
             if path.is_symlink() or any(path.rglob("*.lock")):
                 raise ValueError("Inspect cache locks before cleanup")

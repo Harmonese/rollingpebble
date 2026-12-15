@@ -14,6 +14,7 @@ from rollingpebble.messages import AppError
 from rollingpebble.models import RuntimeSettingsModel
 from rollingpebble.translation import (
     ConnectionUpdate, Credentials, TranslationRequest, TranslationService, parse_result, validate_url, PROMPT, OUTPUT_RULES,
+    PROMPT_VERSION,
 )
 
 
@@ -37,6 +38,21 @@ def test_custom_prompt_snapshot_and_defaults():
         svc.configure(ConnectionUpdate(base_url="http://localhost:11434/v1", model="local", prompt="  "))
         assert svc.report()["prompt"] == PROMPT
     asyncio.run(run())
+
+
+def test_updated_default_and_nonempty_legacy_prompt():
+    svc = service(None)
+    assert PROMPT_VERSION == 5
+    assert len(PROMPT.splitlines()) == 5
+    assert PROMPT.splitlines()[0].endswith("to be read and appreciated.")
+    assert "\\" not in PROMPT
+    settings = svc.runtime.get_settings()
+    old_prompt = PROMPT.splitlines()[0][:-1] + "; they need not necessarily be adapted for singing to the original melody."
+    settings.translation_connection["prompt"] = old_prompt
+    assert svc.report()["prompt"] == old_prompt
+    assert svc.report()["default_prompt"] == PROMPT
+    svc.configure(ConnectionUpdate(prompt=svc.report()["default_prompt"]))
+    assert svc.report()["prompt"] == PROMPT
 
 
 def request(**values):

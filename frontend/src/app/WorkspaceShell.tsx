@@ -1,5 +1,7 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { LyricsDocumentActionType, lyricsDocumentSyncedText } from "../domain/lyrics/lyricsDocument.js";
+import { externalMetadata } from "../features/audio/audioMetadata.js";
+import { useExternalPlayer } from "../features/audio/ExternalPlayer.js";
 import { LrcUtilsPanel } from "../features/lrc-utils/LrcUtilsPanel.js";
 import { LrclibPanel } from "../features/lrclib/LrclibPanel.js";
 import { ImportAudioPanel } from "../features/project/ImportAudioPanel.js";
@@ -11,15 +13,18 @@ import { RollerPanel } from "../features/roller/RollerPanel.js";
 import { useTranslation } from "../features/translation/useTranslation.js";
 import { UploadPanel } from "../features/upload/UploadPanel.js";
 import { useTextFileDrop } from "../hooks/useTextFileDrop.js";
+import { audioMetadata, projectAudioUrl } from "../shared/api/projects.js";
 import { backendMessageText } from "../shared/api/request.js";
 import { TIMING_DELETED_EVENT } from "../shared/api/timingV2.js";
 import { getTiming, isRunActive, recordApplied, timingBinding, type TimingRun } from "../shared/api/timingV2.js";
 import { appContext } from "../shared/appContext.js";
 import { registerDesktopExit } from "../shared/desktopExit.js";
+import { editorDraftError, flushEditor } from "../shared/editorDraft.js";
 import { registerStorageTransition } from "../shared/storageTransition.js";
 import { useConfirmDialog } from "../ui/ConfirmDialog.js";
 import { Button, MessageText, StatusPill, TaskStatus } from "../ui/index.js";
 import { toastPubSub } from "../ui/Toast.js";
+import { downloadText } from "../utils/textDownload.js";
 import { LyricsWorkspace } from "./lyrics/LyricsWorkspace.js";
 import { useProjectWorkspace } from "./projects/useProjectWorkspace.js";
 import "./workspace.css";
@@ -32,7 +37,72 @@ export const WorkspaceShell: React.FC = () => {
         return () => window.removeEventListener("rollingpebble:external-link-failed", failed);
     }, [lang.ui.externalLinkFailed]);
     const workspace = useProjectWorkspace({ trimOptions, prefState, lang });
+    const external = useExternalPlayer();
+    const disconnectExternal = external?.disconnect;
+    useLayoutEffect(() => () => disconnectExternal?.(), [workspace.panelSessionId, disconnectExternal]);
     const { project, lyrics } = workspace;
+    const localMeta = useRef(lyrics.editorMeta);
+    const metadataTrack = useRef("");
+    const metadataSession = useRef(workspace.panelSessionId);
+    useEffect(() => {
+        if (metadataSession.current !== workspace.panelSessionId) {
+            metadataSession.current = workspace.panelSessionId;
+            metadataTrack.current = "";
+            localMeta.current = lyrics.editorMeta;
+            return;
+        }
+        const track = external?.bound;
+        if (!workspace.ready || workspace.transitioning) return;
+        const metadata = track ? externalMetadata(track) : undefined;
+        const key = external?.active && track ? JSON.stringify([track.player, track.track, metadata]) : "";
+        if (key === metadataTrack.current) return;
+        if (key && !metadataTrack.current) localMeta.current = lyrics.editorMeta;
+        metadataTrack.current = key;
+        if (!key && !workspace.file && !project?.audio_name) return;
+        workspace.updateAudioMetadata(
+            key && track
+                ? metadata!
+                : localMeta.current,
+        );
+    }, [external?.active, external?.bound, workspace.panelSessionId, workspace.ready, workspace.transitioning]);
+    const externalRef = useRef(external);
+    externalRef.current = external;
+    useEffect(() => {
+        if (!workspace.ready || (!workspace.file && !project?.audio_name)) return;
+        let stopped = false;
+        const initialId = workspace.workspaceId;
+        const initialSignature = workspace.signature;
+        const restore = async () => {
+            const blob = workspace.file || await fetch(projectAudioUrl(project!.project_id)).then(response => {
+                if (!response.ok) throw new Error("Audio unavailable");
+                return response.blob();
+            });
+            if (!blob) return;
+            const { parseBlob } = await import("music-metadata");
+            const tags = await parseBlob(blob, { skipCovers: true });
+            if (stopped) return;
+            const meta = {
+                track: tags.common.title || (workspace.file?.name || project?.audio_name || "").replace(/\.[^.]+$/, ""),
+                artist: tags.common.artist || "",
+                album: tags.common.album || "",
+                duration: Math.round(tags.format.duration || 0),
+            };
+            const normalized = await audioMetadata(workspace.file?.name || project?.audio_name || "", meta);
+            if (stopped) return;
+            localMeta.current = normalized;
+            if (
+                !externalRef.current?.active && current.current.workspaceId === initialId
+                && current.current.signature === initialSignature
+            ) {
+                // Background audio inspection must not replace a later lyric import or manual edit.
+                current.current.updateAudioMetadata(normalized, undefined, true);
+            }
+        };
+        void restore().catch(() => {});
+        return () => {
+            stopped = true;
+        };
+    }, [workspace.ready, workspace.panelSessionId, workspace.file, project?.audio_ref]);
     const translation = useTranslation(lyrics.state, lyrics.dispatch, workspace.workspaceId);
     const [run, setRun] = useState<TimingRun | null>(null);
     useEffect(() => {
@@ -67,7 +137,7 @@ export const WorkspaceShell: React.FC = () => {
         workspace.audioPending,
         project?.audio_ref,
     );
-    const bound = binding === "matched";
+    const bound = binding === "matched" && !external?.active;
     const [previewUtils, setPreviewUtils] = useState(false);
     useEffect(() => {
         if (!bound) setPreviewUtils(false);
@@ -128,9 +198,15 @@ export const WorkspaceShell: React.FC = () => {
         const partial = run.status !== "completed";
         const changed = run.lyrics_version !== before.signature;
         const empty = !content.lyric.length;
+        const clearsTranslation = before.lyrics.state.lyric.some(line => line.translation);
         if (
-            (partial || changed || empty)
-            && await confirm({ message: partial ? t.applyPartial : empty ? t.applyEmpty : t.replace }) !== "confirm"
+            (partial || changed || empty || clearsTranslation)
+            && await confirm({
+                    message: [
+                        partial ? t.applyPartial : empty ? t.applyEmpty : changed ? t.replace : "",
+                        clearsTranslation ? lang.translation.replaceDocument : "",
+                    ].filter(Boolean).join("\n"),
+                }) !== "confirm"
         ) return;
         const now = current.current;
         if (
@@ -143,7 +219,15 @@ export const WorkspaceShell: React.FC = () => {
             || current.current.signature !== now.signature || current.current.workspaceId !== now.workspaceId
             || preview.currentState().lyric !== content.lyric
         ) return;
-        if (!await workspace.lyrics.importText(lyricsDocumentSyncedText(content, prefState, false), true)) return;
+        if (
+            !await workspace.lyrics.importText(
+                lyricsDocumentSyncedText(content, prefState, false),
+                true,
+                false,
+                "lyrics",
+                { confirmed: true },
+            )
+        ) return;
         const applied = await recordApplied(run.id, preview.version());
         if (reviewRun.current?.id === run.id) setRun(applied);
     };
@@ -183,16 +267,11 @@ export const WorkspaceShell: React.FC = () => {
                 <Button
                     disabled={!preview.loaded || (!run.snapshot && !preview.edited)}
                     onClick={() => {
-                        const url = URL.createObjectURL(
-                            new Blob([lyricsDocumentSyncedText(preview.currentState(), prefState, false)], {
-                                type: "text/plain;charset=utf-8",
-                            }),
+                        void downloadText(
+                            lyricsDocumentSyncedText(preview.currentState(), prefState, false),
+                            "preview.lrc",
+                            lang.ui,
                         );
-                        const link = document.createElement("a");
-                        link.href = url;
-                        link.download = "preview.lrc";
-                        link.click();
-                        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                     }}
                 >
                     {t.export}
@@ -283,7 +362,7 @@ export const WorkspaceShell: React.FC = () => {
                         }
                     }}
                     draftAudioName={workspace.file?.name}
-                    draftMetadata={workspace.canSave ? lyrics.editorMeta : undefined}
+                    draftMetadata={workspace.canSave || external?.bound ? lyrics.editorMeta : undefined}
                     draftSource={workspace.canSave ? workspace.source : undefined}
                     dirty={workspace.dirty}
                     canSave={workspace.canSave}
@@ -317,6 +396,20 @@ export const WorkspaceShell: React.FC = () => {
             <LyricsWorkspace
                 preview={previewView}
                 translation={translation}
+                metadataProtected={Object.values(lyrics.metadataSources).includes("manual")}
+                onRestoreMetadata={async () => {
+                    const id = current.current.workspaceId;
+                    await flushEditor();
+                    if (editorDraftError() || current.current.workspaceId !== id) return;
+                    const player = externalRef.current;
+                    current.current.restoreAutomaticMetadata(
+                        player?.active
+                            ? player.bound ? externalMetadata(player.bound) : undefined
+                            : current.current.file || current.current.project?.audio_name
+                            ? localMeta.current
+                            : undefined,
+                    );
+                }}
                 lang={lang}
                 state={lyrics.state}
                 dispatch={lyrics.dispatch}
@@ -339,7 +432,7 @@ export const WorkspaceShell: React.FC = () => {
                     }}
                     workspaceId={workspace.workspaceId}
                     workspaceSignature={workspace.signature}
-                    workspaceBusy={workspace.saving || workspace.transitioning}
+                    workspaceBusy={workspace.saving || workspace.transitioning || Boolean(external?.active)}
                     canStart={Boolean(lyrics.plainLyrics.trim() && (workspace.file || project?.audio_name))}
                     onRun={next =>
                         setRun(previous =>
@@ -366,21 +459,27 @@ export const WorkspaceShell: React.FC = () => {
 
             <LrcUtilsPanel
                 open={previewUtils}
-                text={lyricsDocumentSyncedText(preview.state, prefState, false)}
+                text={lyricsDocumentSyncedText(preview.state, prefState, true)}
                 onClose={() => setPreviewUtils(false)}
                 onApply={text => {
                     if (!bound) return;
-                    preview.dispatch({ type: LyricsDocumentActionType.parse, payload: { text, options: trimOptions } });
+                    preview.dispatch({
+                        type: LyricsDocumentActionType.parse,
+                        payload: { text, options: trimOptions, undoable: true },
+                    });
                     setPreviewUtils(false);
                 }}
             />
             <LrcUtilsPanel
                 open={utilsOpen}
-                text={lyrics.syncedLyrics}
+                text={lyricsDocumentSyncedText(lyrics.state, prefState, true)}
                 onClose={() => setUtilsOpen(false)}
-                onApply={(newText) => {
-                    lyrics.importText(newText);
-                    setUtilsOpen(false);
+                onApply={async (newText) => {
+                    const applied = await lyrics.importText(newText, false, false, "manual", {
+                        preserveTranslation: true,
+                    });
+                    if (applied) setUtilsOpen(false);
+                    return applied;
                 }}
             />
         </main>

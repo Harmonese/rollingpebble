@@ -363,7 +363,9 @@ class NeteaseService:
         return NeteaseResolveResponse(song=model)
 
     def fetch_lyrics(self, song_id: int) -> NeteaseLyricResponse:
-        url = f"https://music.163.com/api/song/lyric?id={song_id}&lv=1&kv=1&tv=-1"
+        # Version 1 is a conditional request and omits text for version-1 lyrics.
+        # We have no lyric cache/version, so always request complete content.
+        url = f"https://music.163.com/api/song/lyric?id={song_id}&lv=-1&kv=-1&tv=-1"
         data = _request_json(url, timeout=10.0)
         lrc_obj = data.get("lrc") if isinstance(data.get("lrc"), dict) else {}
         tlyric_obj = data.get("tlyric") if isinstance(data.get("tlyric"), dict) else {}

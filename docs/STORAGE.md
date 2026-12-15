@@ -14,7 +14,7 @@ CLI `--data-dir` and `LRC_ROLLER_DATA_DIR` remain explicit overrides.
 | `projects/` | Saved audio, lyrics, translations and metadata |
 | `recovery/` | One current workspace snapshot, unfinished editor text and pending audio |
 | `engine/models/` | Shared Whisper/Demucs and English, Mandarin, multilingual CTC weights |
-| `engine/ctc/`, `engine/whisper/`, `engine/separation/` | Reusable inference cache |
+| `engine/ctc/`, `engine/whisper/`, `engine/llm/`, `engine/separation/` | Reusable inference and validated LLM-response cache |
 | `runtime/python/`, `runtime/venv/` | Managed interpreter and one environment |
 | `results/<project>/<run>/` | Requests, results, logs and editable drafts |
 | `cache/` | Temporary application and dependency data |
@@ -31,7 +31,7 @@ are released after process exit; retained results do not retain another audio co
 
 Auto Timing owns model download/removal, defaults, network options and diagnostics.
 Model integrity receipts live under `engine/models/.installations.json`; they track installation
-and intentional deletion, not persisted successful hash checks. Preferences retain selected preparation kinds: selected missing models keep startup reminders, while unselected language models do not. Installed models are checked regardless of preparation selection. Resumable download files live
+and intentional deletion, not persisted successful hash checks. Preferences retain selected preparation kinds: selected missing models keep startup reminders, while unselected language models do not. Startup checks only current backend/source/language requirements; other installed models are checked before use. Resumable download files live
 under `cache/model-downloads` and can be removed by cache cleanup when no task is active.
 Storage shows Location and five usage rows: Projects, Models, Results, Cache,
 Components. Models links to Auto Timing. Projects and Results open management
@@ -40,6 +40,9 @@ not a promise of physical space reclaimed on a deduplicating filesystem.
 
 Clear Cache removes known temporary data and engine inference caches. It preserves
 models, components, projects, workspace recovery, results and drafts, and refuses locked caches.
+This includes LLM response caches; a later online run may call the
+configured service again. LLM request/evidence/response diagnostics inside a
+retained result are preserved until that result is explicitly removed.
 Deleting a result also deletes its draft; empty batch records are removed.
 Deleting a project does not delete independent results. There is no automatic
 project expiry, and reading usage never deletes data.

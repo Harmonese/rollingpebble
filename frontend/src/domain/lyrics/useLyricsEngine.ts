@@ -29,12 +29,24 @@ export const enum ActionType {
     restoreTranslation,
     undoParse,
     editPair,
+    transaction,
+    undoDocument,
+    redoDocument,
 }
+
+export type DocumentContext = {
+    sources?: Record<string, "audio" | "manual" | "lyrics" | null | undefined>;
+    provenance?: { source: string; lrclib_id: number | null };
+};
+type Snapshot = Pick<IState, "lyric" | "info" | "targetLanguage" | "selectIndex" | "documentContext">;
 
 export interface IState extends LrcState {
     readonly lyric: readonly TranslatedLine[];
     readonly targetLanguage?: string;
     readonly parseUndo?: IState;
+    readonly documentContext?: DocumentContext;
+    readonly undoHistory?: readonly Snapshot[];
+    readonly redoHistory?: readonly Snapshot[];
     readonly marks: readonly { id: number; text: string }[];
     readonly nextMarkId: number;
     readonly insertHistory: readonly { lyric: LrcState["lyric"]; selectIndex: number }[];
@@ -76,6 +88,14 @@ export type Action = Map$Type$Payload<
         [ActionType.restoreTranslation]: { lines: TranslatedLine[]; target: string };
         [ActionType.undoParse]: undefined;
         [ActionType.editPair]: { lines: TranslatedLine[]; target: string };
+        [ActionType.transaction]: {
+            actions: Action[];
+            context?: DocumentContext;
+            before?: DocumentContext;
+            reset?: boolean;
+        };
+        [ActionType.undoDocument]: undefined;
+        [ActionType.redoDocument]: undefined;
     },
     ActionType
 >;
@@ -100,7 +120,76 @@ const mergeObject = <T extends O, O>(target: T, obj: O): T => {
     return target;
 };
 
+const snapshot = ({ lyric, info, targetLanguage, selectIndex, documentContext }: IState): Snapshot => ({
+    lyric,
+    info,
+    targetLanguage,
+    selectIndex,
+    documentContext,
+});
+const contextKey = (context?: DocumentContext) =>
+    JSON.stringify([
+        Object.entries(context?.sources || {}).sort(([a], [b]) => a.localeCompare(b)),
+        context?.provenance?.source,
+        context?.provenance?.lrclib_id,
+    ]);
 export const reducer = (state: IState, action: Action): IState => {
+    const undo = action.type === ActionType.undoDocument || action.type === ActionType.undoParse
+        || action.type === ActionType.undoMarkedLine;
+    const redo = action.type === ActionType.redoDocument;
+    if (undo || redo) {
+        const from = (redo ? state.redoHistory : state.undoHistory) || [];
+        const previous = from.at(-1);
+        if (!previous) return state;
+        return coreReducer({
+            ...state,
+            ...previous,
+            undoHistory: redo ? [...(state.undoHistory || []), snapshot(state)] : from.slice(0, -1),
+            redoHistory: redo ? from.slice(0, -1) : [...(state.redoHistory || []), snapshot(state)],
+            parseUndo: undefined,
+            insertHistory: [],
+            currentTime: Infinity,
+            nextTime: -Infinity,
+        }, { type: ActionType.refresh, payload: state.currentTime });
+    }
+    let next: IState;
+    if (action.type === ActionType.transaction) {
+        const result = action.payload.actions.reduce(coreReducer, state);
+        const proposed = action.payload.context || state.documentContext;
+        // Stable context identity keeps metadata callbacks/effects stable as well.
+        const context = contextKey(proposed) === contextKey(state.documentContext)
+            ? state.documentContext
+            : proposed;
+        next = result.documentContext === context ? result : { ...result, documentContext: context };
+    } else next = coreReducer(state, action);
+    if (
+        (action.type === ActionType.parse && !action.payload.undoable)
+        || (action.type === ActionType.transaction && action.payload.reset)
+    ) {
+        return { ...next, undoHistory: [], redoHistory: [], parseUndo: undefined };
+    }
+    if (
+        next.lyric === state.lyric && next.info === state.info && next.targetLanguage === state.targetLanguage
+        && next.documentContext === state.documentContext
+    ) return next;
+    const changed = JSON.stringify([state.lyric, [...state.info], state.targetLanguage, state.documentContext])
+        !== JSON.stringify([next.lyric, [...next.info], next.targetLanguage, next.documentContext]);
+    return changed
+        ? {
+            ...next,
+            parseUndo: undefined,
+            undoHistory: [...(state.undoHistory || []).slice(-99), {
+                ...snapshot(state),
+                documentContext: action.type === ActionType.transaction
+                    ? action.payload.before || state.documentContext
+                    : state.documentContext,
+            }],
+            redoHistory: [],
+        }
+        : next;
+};
+
+const coreReducer = (state: IState, action: Action): IState => {
     if (
         state.parseUndo
         && ![
@@ -170,7 +259,7 @@ export const reducer = (state: IState, action: Action): IState => {
                     ? reconcileLines(state.lyric, lrc.lyric).lines
                     : lrc.lyric.map(identify),
                 targetLanguage: action.payload.preserveTranslation ? state.targetLanguage : "",
-                parseUndo: action.payload.undoable ? state : undefined,
+                parseUndo: undefined,
                 info: action.payload.preserveMetadata ? new Map([...state.info, ...lrc.info]) : lrc.info,
                 selectIndex,
                 marks: action.payload.preserveMarks ? state.marks : [],
@@ -328,6 +417,7 @@ export const reducer = (state: IState, action: Action): IState => {
 
         case ActionType.info: {
             const { name, value } = action.payload;
+            if ((state.info.get(name) || "") === value.trim()) return state;
 
             const info = new Map(state.info);
             if (value.trim() === "") {

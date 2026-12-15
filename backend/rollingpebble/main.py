@@ -66,6 +66,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_app):
         yield
         await translation.close()
+        if hasattr(auto_timing, "connection_tester"):
+            tester = auto_timing.connection_tester
+            for ident in tester.jobs:
+                await tester.cancel(ident)
         await asyncio.to_thread(auto_timing.close)
         await asyncio.to_thread(runtime.models.close)
         await asyncio.to_thread(runtime.preparation.close)

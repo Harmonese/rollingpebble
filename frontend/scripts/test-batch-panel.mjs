@@ -67,6 +67,7 @@ new Function("require", "exports", code)(name => {
     if (name.includes("useSettingsUpdated")) return { useSettingsUpdated() {} };
     if (name.includes("projectEvents")) return { PROJECTS_CHANGED_EVENT: "projects-changed" };
     if (name.includes("api/projects")) return { listProjects: async () => projects };
+    if (name.includes("api/models")) return { getModels: async () => ({ models: [] }) };
     if (name.includes("runtimePreparation")) {
         return {
             waitForRuntime: async (_vocals, current, _repair, onState) => {
@@ -110,6 +111,7 @@ new Function("require", "exports", code)(name => {
     if (name.includes("request")) {
         return {
             BackendApiError: class extends Error {},
+            request: async () => ({ kinds: [] }),
             backendMessageText: error => error.message,
         };
     }

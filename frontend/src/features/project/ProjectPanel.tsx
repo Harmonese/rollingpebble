@@ -179,6 +179,7 @@ export const ProjectPanel: React.FC<{
             await onSave();
             clearMessage();
         } catch (error) {
+            if (error instanceof Error && error.name === "EditorCommitCancelled") return;
             setMessage(backendMessageText(error, lang.backendMessages), "error");
         }
     };

@@ -203,3 +203,35 @@ def test_netease_open_audio_prefers_player_api_url(monkeypatch) -> None:
 
     assert upstream.status == 200
     assert opened == ["https://m801.music.126.net/song.mp3"]
+
+
+def test_fetch_lyrics_requests_full_text_including_version_one(monkeypatch) -> None:
+    from urllib.parse import parse_qs, urlsplit
+    from rollingpebble.services import netease_service
+
+    text = "[00:01.00]Тестовая строка\n"
+
+    def fake_request_json(url: str, *, timeout: float = 12.0) -> dict:
+        query = parse_qs(urlsplit(url).query)
+        assert query["id"] == ["2015040428"]
+        assert query["kv"] == ["-1"]
+        assert query["tv"] == ["-1"]
+        # Like the upstream endpoint, a matching version returns no lyric text.
+        return {"code": 200, "lrc": {"version": 1, "lyric": "" if query["lv"] == ["1"] else text}}
+
+    monkeypatch.setattr(netease_service, "_request_json", fake_request_json)
+    response = netease_service.NeteaseService().fetch_lyrics(2015040428)
+    assert response.lyric == text
+    assert response.tlyric is None
+
+
+def test_fetch_lyrics_preserves_genuine_absence_and_translation(monkeypatch) -> None:
+    from rollingpebble.services import netease_service
+
+    payload = {"code": 200, "uncollected": True}
+    monkeypatch.setattr(netease_service, "_request_json", lambda *args, **kwargs: payload)
+    assert netease_service.NeteaseService().fetch_lyrics(2015040428).lyric is None
+    payload.update(tlyric={"version": 1, "lyric": "[00:01.00]Test translation"})
+    result = netease_service.NeteaseService().fetch_lyrics(2015040428)
+    assert result.lyric is None
+    assert result.tlyric == "[00:01.00]Test translation"

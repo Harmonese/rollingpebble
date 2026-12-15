@@ -20,7 +20,7 @@ from test_auto_timing_v2 import event, service_fixture
     ("zh-en", "ctc-zh", "/mandarin"), ("mul", "ctc-mul", "/phoneme"),
 ])
 def test_language_selects_only_its_ctc(language, kind, path):
-    options = Options(ctc_model="/english", ctc_zh_model="/mandarin", ctc_mul_model="/phoneme").model_dump()
+    options = Options(alignment_backend="whisper", offline=True, ctc_model="/english", ctc_zh_model="/mandarin", ctc_mul_model="/phoneme").model_dump()
     resolved = engine_options(options, language)
     assert resolved["ctc_model"] == path
     assert "ctc_zh_model" not in resolved and "ctc_mul_model" not in resolved
@@ -32,7 +32,7 @@ def test_language_selects_only_its_ctc(language, kind, path):
 
 
 def test_old_english_path_is_never_used_for_other_languages():
-    options = Options(ctc_model="/old-english").model_dump()
+    options = Options(alignment_backend="whisper", offline=True, ctc_model="/old-english").model_dump()
     for language, kind in [("zh", "ctc-zh"), ("zh-en", "ctc-zh"), ("mul", "ctc-mul")]:
         resolved = engine_options(options, language)
         assert "ctc_model" not in resolved
@@ -61,7 +61,7 @@ def test_unicode_input_and_historical_defaults(tmp_path):
     store.path.write_text(json.dumps({"auto_timing_v2_options": {"ctc_model": "/old"}}))
     options = store.read().auto_timing_v2_options
     assert options["language"] == "auto" and options["ctc_model"] == "/old"
-    assert Options().language == "auto"
+    assert Options(alignment_backend="whisper", offline=True, ).language == "auto"
     assert RunStore.normalize({"kind": "run"})["language"] == "en"
     record = RunStore.normalize({"kind": "run", "options": {}})
     assert record["options"]["language"] == "en"
@@ -88,9 +88,9 @@ def test_preflight_passes_resolved_language_and_selected_external_path(tmp_path,
     def run(command, **kwargs):
         commands.append(command)
         return SimpleNamespace(returncode=1, stdout=json.dumps(dict(runtime_ok=True, ready=True,
-            engine_version="0.10.3", capabilities={"protocol_versions": [2]})))
+            engine_version="0.11.0", capabilities={"protocol_versions": [2]})))
     monkeypatch.setattr("rollingpebble.auto_timing.service.subprocess.run", run)
-    request = RunRequest(project_id="p1", options=Options(ctc_model="/english", ctc_zh_model="/mandarin"))
+    request = RunRequest(project_id="p1", options=Options(alignment_backend="whisper", offline=True, ctc_model="/english", ctc_zh_model="/mandarin"))
     checked = AutoTimingService.preflight(service, request)
     assert checked["requested_language"] == "auto" and checked["language"] == "zh"
     assert checked["required_models"] == ["whisper"]
@@ -121,7 +121,7 @@ def test_mixed_batch_freezes_each_resolved_language(tmp_path, monkeypatch):
                     language=language, engine_options=engine_options(options, language))
     service.preflight = checked
     monkeypatch.setattr(service, "_execute", lambda record, env: service.store.update(record["id"], status="completed"))
-    parent = service.batch(BatchRequest(project_ids=list(languages)))
+    parent = service.batch(BatchRequest(project_ids=list(languages), options=Options(alignment_backend="whisper", offline=True)))
     with service.jobs.resource_lock:
         pass
     for rid in parent["children"]:
@@ -143,7 +143,7 @@ def test_retry_api_preserves_language_and_rejects_other_workspace(tmp_path, monk
     from fastapi.testclient import TestClient
     from rollingpebble.api.auto_timing import create_auto_timing_router
     service, _ = service_fixture(tmp_path)
-    request = RunRequest(project_id='p1', options=Options(language='auto'))
+    request = RunRequest(project_id='p1', options=Options(alignment_backend="whisper", offline=True, language='auto'))
     checked = service.preflight(request)
     checked['language'] = 'zh'
     checked['engine_options'] = engine_options(checked['engine_options'], 'zh')
@@ -162,9 +162,9 @@ def test_retry_api_preserves_language_and_rejects_other_workspace(tmp_path, monk
     app = FastAPI()
     app.include_router(create_auto_timing_router(SimpleNamespace(auto_timing=service)))
     client = TestClient(app)
-    response = client.post(f"/api/auto-timing/runs/{record['id']}/retry", json={'project_id': 'p1', 'options': {'language': 'mul'}})
+    response = client.post(f"/api/auto-timing/runs/{record['id']}/retry", json={'project_id': 'p1', 'options': {'language': 'mul', 'alignment_backend': 'whisper', 'offline': True}})
     assert response.status_code == 400 and checked_calls == []
-    response = client.post(f"/api/auto-timing/runs/{record['id']}/retry", json={'project_id': 'p1', 'options': {'language': 'auto'}})
+    response = client.post(f"/api/auto-timing/runs/{record['id']}/retry", json={'project_id': 'p1', 'options': {'language': 'auto', 'alignment_backend': 'whisper', 'offline': True}})
     assert response.status_code == 200
     assert response.json()['language'] == 'zh'
     assert response.json()['options']['language'] == 'auto'

@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "macOS": {
+      "frameworks": ["../desktop/bin/mediaremote/MediaRemoteAdapter.framework"]
+    },
+    "resources": {
+      "../desktop/bin/mediaremote/resources": "mediaremote/"
+    }
+  }
+}

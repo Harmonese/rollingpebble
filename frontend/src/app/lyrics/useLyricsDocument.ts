@@ -20,7 +20,7 @@ import type { LyricsTrimOptions } from "../../domain/lyrics/types.js";
 import { useEditorMetadataSetting } from "../../hooks/useEditorMetadataSetting.js";
 import type { MetadataSources, ProjectModel } from "../../shared/api/types.js";
 import { appContext } from "../../shared/appContext.js";
-import { editorDraftError } from "../../shared/editorDraft.js";
+import { editorDraftError, setEditorRecovery } from "../../shared/editorDraft.js";
 import { buildImportTextFromProject } from "../../shared/lrc.js";
 import {
     editorStorageKeys,
@@ -42,6 +42,7 @@ function fixedValue(value: unknown): Fixed {
 export function useLyricsDocument(args: {
     trimOptions: LyricsTrimOptions;
     prefState: unknown;
+    provenance?: { source: string; lrclib_id: number | null };
 }) {
     const includeMetadataTags = useEditorMetadataSetting();
     const { lang } = useContext(appContext);
@@ -57,13 +58,36 @@ export function useLyricsDocument(args: {
             Object.entries(fields).filter(([tag]) => state.info.has(tag)).map(([, key]) => [key, "manual"]),
         )
     );
-    const current = useRef({ state, metadataSources });
-    current.current = { state, metadataSources };
-    const updateSources = useCallback((sources: MetadataSources) => {
+    const resolvedSources = state.documentContext?.sources as MetadataSources | undefined || metadataSources;
+    const current = useRef({ state, metadataSources: resolvedSources });
+    current.current = { state, metadataSources: resolvedSources };
+    const updateSources = useCallback((sources: MetadataSources, record = true) => {
         current.current.metadataSources = sources;
         setMetadataSources(sources);
-    }, []);
+        if (record) {
+            rawDispatch({
+                type: LyricsDocumentActionType.transaction,
+                payload: {
+                    actions: [],
+                    before: { ...current.current.state.documentContext, sources: resolvedSources },
+                    context: { ...current.current.state.documentContext, sources },
+                },
+            });
+        }
+    }, [rawDispatch, resolvedSources]);
+    useEffect(() => {
+        if (state.documentContext?.sources) updateSources(state.documentContext.sources as MetadataSources, false);
+    }, [state.documentContext, updateSources]);
     const applyAction = useCallback((action: LyricsDocumentAction) => {
+        if (action.type !== LyricsDocumentActionType.parse && action.type !== LyricsDocumentActionType.info) {
+            rawDispatch(action);
+            return;
+        }
+        const before = {
+            provenance: args.provenance,
+            ...current.current.state.documentContext,
+            sources: current.current.metadataSources,
+        };
         const sources = { ...current.current.metadataSources };
         if (action.type === LyricsDocumentActionType.info) {
             const key = fields[action.payload.name as keyof typeof fields];
@@ -74,81 +98,177 @@ export function useLyricsDocument(args: {
                 const before = current.current.state.info.get(tag) || "";
                 const after = next.get(tag) ?? (action.payload.preserveMetadata ? before : "");
                 if (action.payload.metadataOrigin === "lyrics") {
-                    if (next.has(tag) || new RegExp("\\[" + tag + ":").test(action.payload.text)) {
+                    if (
+                        sources[key] !== "manual"
+                        && (next.has(tag) || new RegExp("\\[" + tag + ":").test(action.payload.text))
+                    ) {
                         sources[key] = "lyrics";
                     }
                 } else if (before !== after) sources[key] = "manual";
             }
         }
         if (Object.values(fields).some(key => sources[key] !== current.current.metadataSources[key])) {
-            updateSources(sources);
+            updateSources(sources, false);
         }
-        rawDispatch(action);
+        const protectedInfo = current.current.state.info;
+        const actions: LyricsDocumentAction[] = [action];
         if (action.type === LyricsDocumentActionType.parse && action.payload.metadataOrigin === "lyrics") {
-            for (const tag of Object.keys(fields)) {
-                if (new RegExp("\\[" + tag + ":\\s*\\]").test(action.payload.text)) {
-                    rawDispatch({ type: LyricsDocumentActionType.info, payload: { name: tag, value: "" } });
+            for (const [tag, key] of Object.entries(fields)) {
+                if (sources[key] === "manual") {
+                    actions.push({
+                        type: LyricsDocumentActionType.info,
+                        payload: { name: tag, value: protectedInfo.get(tag) || "" },
+                    });
+                }
+            }
+            for (const [tag, key] of Object.entries(fields)) {
+                if (sources[key] !== "manual" && new RegExp("\\[" + tag + ":\\s*\\]").test(action.payload.text)) {
+                    actions.push({ type: LyricsDocumentActionType.info, payload: { name: tag, value: "" } });
                 }
             }
         }
-    }, [rawDispatch, updateSources]);
+        rawDispatch({
+            type: LyricsDocumentActionType.transaction,
+            payload: {
+                actions,
+                before,
+                context: {
+                    ...before,
+                    sources,
+                    ...(action.type === LyricsDocumentActionType.parse && action.payload.metadataOrigin === "lyrics"
+                        ? { provenance: { source: "local file", lrclib_id: null } }
+                        : {}),
+                },
+            },
+        });
+    }, [rawDispatch, updateSources, args.provenance]);
 
     const guarded = useRef(false);
-    const dispatch = useCallback((action: LyricsDocumentAction) => {
-        if (action.type === LyricsDocumentActionType.parse && editorDraftError()) return;
+    const dispatch = useCallback(async (action: LyricsDocumentAction): Promise<boolean> => {
+        if (action.type === LyricsDocumentActionType.parse && editorDraftError()) return false;
+        if (
+            [
+                LyricsDocumentActionType.undoDocument,
+                LyricsDocumentActionType.redoDocument,
+                LyricsDocumentActionType.undoMarkedLine,
+                LyricsDocumentActionType.undoParse,
+            ].includes(action.type)
+        ) {
+            rawDispatch(action);
+            return true;
+        }
         if (
             action.type !== LyricsDocumentActionType.parse || action.payload.undoable
             || !hasTranslation(current.current.state.lyric)
         ) {
             applyAction(action);
-            return;
+            if (action.type === LyricsDocumentActionType.parse) setEditorRecovery(null);
+            return true;
         }
-        if (guarded.current) return;
+        if (guarded.current) return false;
         const captured = current.current.state;
         const lost = action.payload.preserveTranslation
             ? reconcileLines(captured.lyric, parser(action.payload.text, action.payload.options).lyric).lost
             : captured.lyric.filter(line => line.translation).length;
         if (!lost) {
             applyAction(action);
-            return;
+            setEditorRecovery(null);
+            return true;
         }
         guarded.current = true;
-        void confirm({ message: lang.translation.clearAffected.replace("{count}", String(lost)) }).then(choice => {
+        try {
+            const choice = await confirm({ message: lang.translation.clearAffected.replace("{count}", String(lost)) });
             if (choice === "confirm" && current.current.state.lyric === captured.lyric) {
                 applyAction({ ...action, payload: { ...action.payload, undoable: true } });
+                setEditorRecovery(null);
+                return true;
             }
-        }).finally(() => {
+            return false;
+        } finally {
             guarded.current = false;
-        });
+        }
     }, [applyAction, confirm, lang.translation.clearAffected]);
 
-    const importText = useCallback(async (text: string, preserveMetadata = false, force = false) => {
-        if (editorDraftError()) return false;
-        const captured = current.current.state;
-        if (!force && hasTranslation(captured.lyric)) {
-            if (
-                await confirm({ message: lang.translation.replaceDocument }) !== "confirm"
-                || current.current.state.lyric !== captured.lyric
-            ) return false;
-        }
-        const info = parser(text, args.trimOptions).info;
-        const sources = preserveMetadata ? { ...current.current.metadataSources } : {};
-        for (const [tag, key] of Object.entries(fields)) {
-            // Explicit empty tags also protect an intentionally cleared value.
-            if (info.has(tag) || new RegExp("\\[" + tag + ":").test(text)) sources[key] = "lyrics";
-        }
-        updateSources(sources);
-        rawDispatch({
-            type: LyricsDocumentActionType.parse,
-            payload: { text, options: args.trimOptions, preserveMetadata },
-        });
-        for (const tag of Object.keys(fields)) {
-            if (new RegExp("\\[" + tag + ":\\s*\\]").test(text) && !info.get(tag)) {
-                rawDispatch({ type: LyricsDocumentActionType.info, payload: { name: tag, value: "" } });
+    const importText = useCallback(
+        async (
+            text: string,
+            preserveMetadata = false,
+            force = false,
+            origin: "lyrics" | "manual" = "lyrics",
+            options: {
+                preserveTranslation?: boolean;
+                confirmed?: boolean;
+                info?: Record<string, string>;
+                provenance?: { source: string; lrclib_id: number | null };
+            } = {},
+        ) => {
+            if (editorDraftError()) return false;
+            const captured = current.current.state;
+            const lost = options.preserveTranslation
+                ? reconcileLines(captured.lyric, parser(text, args.trimOptions).lyric).lost
+                : captured.lyric.filter(line => line.translation).length;
+            if (!force && !options.confirmed && lost) {
+                if (
+                    await confirm({
+                            message: options.preserveTranslation
+                                ? lang.translation.clearAffected.replace("{count}", String(lost))
+                                : lang.translation.replaceDocument,
+                        }) !== "confirm"
+                    || current.current.state.lyric !== captured.lyric
+                ) return false;
             }
-        }
-        return true;
-    }, [rawDispatch, args.trimOptions, updateSources, confirm, lang.translation.replaceDocument]);
+            const info = parser(text, args.trimOptions).info;
+            const previousSources = current.current.metadataSources;
+            const sources = preserveMetadata || origin === "manual" ? { ...previousSources } : {};
+            for (const [tag, key] of Object.entries(fields)) {
+                if (!force && origin === "lyrics" && previousSources[key] === "manual") sources[key] = "manual";
+                else if (origin === "manual") {
+                    if ((captured.info.get(tag) || "") !== (info.get(tag) || "")) sources[key] = "manual";
+                } else if (info.has(tag) || new RegExp("\\[" + tag + ":").test(text)) sources[key] = "lyrics";
+            }
+            updateSources(sources, false);
+            const actions: LyricsDocumentAction[] = [{
+                type: LyricsDocumentActionType.parse,
+                payload: {
+                    text,
+                    options: args.trimOptions,
+                    preserveMetadata,
+                    preserveTranslation: options.preserveTranslation,
+                    undoable: !force,
+                },
+            }];
+            for (const [tag, key] of Object.entries(fields)) {
+                if (!force && origin === "lyrics" && previousSources[key] === "manual") {
+                    actions.push({
+                        type: LyricsDocumentActionType.info,
+                        payload: { name: tag, value: captured.info.get(tag) || "" },
+                    });
+                } else if (new RegExp("\\[" + tag + ":\\s*\\]").test(text) && !info.get(tag)) {
+                    actions.push({ type: LyricsDocumentActionType.info, payload: { name: tag, value: "" } });
+                }
+            }
+            for (const [name, value] of Object.entries(options.info || {})) {
+                actions.push({ type: LyricsDocumentActionType.info, payload: { name, value } });
+            }
+            rawDispatch({
+                type: LyricsDocumentActionType.transaction,
+                payload: {
+                    actions,
+                    reset: force,
+                    before: { provenance: args.provenance, ...captured.documentContext, sources: previousSources },
+                    context: {
+                        sources,
+                        provenance: options.provenance || (force
+                            ? { source: "manual", lrclib_id: null }
+                            : captured.documentContext?.provenance),
+                    },
+                },
+            });
+            setEditorRecovery(null);
+            return true;
+        },
+        [rawDispatch, args.trimOptions, args.provenance, updateSources, confirm, lang.translation],
+    );
 
     const importProject = useCallback((project: ProjectModel) => {
         rawDispatch({
@@ -166,12 +286,38 @@ export function useLyricsDocument(args: {
                 payload: { lines, target: project.lyric_document!.target_language },
             });
         }
-        updateSources(Object.fromEntries(
-            Object.values(fields).map(key => [
-                key,
-                project.metadata_sources?.[key] || (project.metadata[key] ? "manual" : null),
-            ]),
-        ));
+        updateSources(
+            Object.fromEntries(
+                Object.values(fields).map(key => [
+                    key,
+                    project.metadata_sources && Object.prototype.hasOwnProperty.call(project.metadata_sources, key)
+                        ? project.metadata_sources[key]
+                        : (project.metadata[key] ? "manual" : null),
+                ]),
+            ),
+            false,
+        );
+        rawDispatch({
+            type: LyricsDocumentActionType.transaction,
+            payload: {
+                actions: [],
+                reset: true,
+                context: {
+                    sources: Object.fromEntries(
+                        Object.values(fields).map(
+                            key => [
+                                key,
+                                project.metadata_sources
+                                    && Object.prototype.hasOwnProperty.call(project.metadata_sources, key)
+                                    ? project.metadata_sources[key]
+                                    : (project.metadata[key] ? "manual" : null),
+                            ],
+                        ),
+                    ),
+                    provenance: { source: project.source, lrclib_id: project.lrclib_id ?? null },
+                },
+            },
+        });
     }, [rawDispatch, args.trimOptions, updateSources]);
 
     useEffect(() => {
@@ -238,7 +384,7 @@ export function useLyricsDocument(args: {
         state,
         dispatch,
         rawDispatch,
-        metadataSources,
+        metadataSources: resolvedSources,
         updateSources,
         includeMetadataTags,
         importText,

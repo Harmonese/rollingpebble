@@ -2,6 +2,10 @@ import { request } from "./request.js";
 
 export type TimingLanguage = "auto" | "en" | "zh" | "zh-en" | "mul";
 export type TimingOptions = {
+    alignment_backend: "whisper" | "llm";
+    llm_base_url: string;
+    llm_model: string;
+    llm_timeout: number;
     language: TimingLanguage;
     ctc_zh_model: string | null;
     ctc_mul_model: string | null;
@@ -15,6 +19,10 @@ export type TimingOptions = {
     ctc_model: string | null;
 };
 export const defaultTimingOptions: TimingOptions = {
+    alignment_backend: "llm",
+    llm_base_url: "",
+    llm_model: "",
+    llm_timeout: 300,
     language: "auto",
     ctc_zh_model: null,
     ctc_mul_model: null,
@@ -23,7 +31,7 @@ export const defaultTimingOptions: TimingOptions = {
     ctc_device: "auto",
     cpu_threads: 4,
     previews: true,
-    offline: true,
+    offline: false,
     whisper_model: null,
     ctc_model: null,
 };
@@ -45,6 +53,7 @@ export type UnalignedLine = {
     reason: string;
 };
 export type Snapshot = {
+    alignment_backend?: "whisper" | "llm";
     language?: Exclude<TimingLanguage, "auto">;
     timing_backend?: string;
     revision: number;
@@ -98,6 +107,15 @@ export type RunInput = {
     expected_audio_ref?: string;
 };
 const base = "/api/auto-timing";
+export type TimingKeyStatus = { has_key: boolean; key_persistent: boolean };
+export const timingKeyStatus = (base_url: string) =>
+    request<TimingKeyStatus>(`${base}/llm/key?base_url=${encodeURIComponent(base_url)}`);
+export const saveTimingKey = (base_url: string, api_key: string) =>
+    request<TimingKeyStatus>(`${base}/llm/key`, {
+        method: "PUT",
+        headers: { "X-RollingPebble-Client": "auto-timing" },
+        body: JSON.stringify({ base_url, api_key }),
+    });
 const post = <T>(url: string, body: unknown = {}) => request<T>(url, { method: "POST", body: JSON.stringify(body) });
 export const isRunActive = (run: TimingRun | null) =>
     Boolean(run && ["queued", "running", "cancelling"].includes(run.status));
@@ -107,6 +125,11 @@ export const rememberTimingLanguage = (language: TimingLanguage) =>
     request("/api/settings", {
         method: "POST",
         body: JSON.stringify({ auto_timing_v2_options: { language } }),
+    });
+export const rememberTimingBackend = (alignment_backend: TimingOptions["alignment_backend"]) =>
+    request("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ auto_timing_v2_options: { alignment_backend, offline: alignment_backend !== "llm" } }),
     });
 export const getTiming = (id: string) => request<TimingRun>(`${base}/runs/${id}`);
 export const timingHistory = (projectId?: string) =>
@@ -136,3 +159,21 @@ export const deleteTiming = async (id: string, kind: "run" | "batch" = "run") =>
 };
 export const timingDiagnostics = (id: string) =>
     request<{ path: string; stderr: string }>(`${base}/runs/${id}/diagnostics`);
+
+export type TimingConnectionTest = {
+    id: string;
+    status: "running" | "succeeded" | "failed" | "cancelled";
+    error: string | null;
+};
+export const startTimingConnectionTest = (request_id: string, base_url: string, model: string) =>
+    request<TimingConnectionTest>(`${base}/llm/test`, {
+        method: "POST",
+        headers: { "X-RollingPebble-Client": "auto-timing" },
+        body: JSON.stringify({ request_id, base_url, model }),
+    });
+export const getTimingConnectionTest = (id: string) => request<TimingConnectionTest>(`${base}/llm/test/${id}`);
+export const cancelTimingConnectionTest = (id: string) =>
+    request<TimingConnectionTest>(`${base}/llm/test/${id}/cancel`, {
+        method: "POST",
+        headers: { "X-RollingPebble-Client": "auto-timing" },
+    });

@@ -23,9 +23,21 @@ import { appContext } from "../shared/appContext.js";
 import { formatBytes } from "../shared/format.js";
 import { ActionRow, Button, CheckRow, DialogActionRow, MessageText, Modal, StatusPill } from "../ui/index.js";
 
+import { TimingLLMConnection } from "../features/settings/sections/TimingLLMConnection.js";
+import { defaultTimingOptions, type TimingOptions } from "../shared/api/timingV2.js";
 import { StartupMark } from "./branding/Illustrations.js";
 
-type Phase = "environment" | "environment_failed" | "checking" | "ask" | "configure" | "issues" | "working" | "failed";
+type Phase =
+    | "environment"
+    | "environment_failed"
+    | "checking"
+    | "ask"
+    | "configure"
+    | "issues"
+    | "working"
+    | "failed"
+    | "migration"
+    | "connection";
 export function StartupGate({ children, onSettings }: { children: React.ReactNode; onSettings?: () => void }) {
     const { lang, prefState } = useContext(appContext);
     const t = lang.modelSetup;
@@ -40,6 +52,7 @@ export function StartupGate({ children, onSettings }: { children: React.ReactNod
     const [busy, setBusy] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const [selected, setSelected] = useState<ModelKind[]>([]);
+    const [connection, setConnection] = useState<TimingOptions>(defaultTimingOptions);
     const lock = useRef(false);
     const leaving = useRef(false);
     const mounted = useRef(true);
@@ -83,6 +96,19 @@ export function StartupGate({ children, onSettings }: { children: React.ReactNod
                 const preferences = await settings();
                 if (!current) return;
                 setNetwork(modelNetwork(preferences));
+                const options = { ...defaultTimingOptions, ...preferences.auto_timing_v2_options };
+                setConnection(options);
+                if (!preferences.timing_backend_migration_complete) {
+                    setPhase("migration");
+                    return;
+                }
+                if (
+                    options.alignment_backend === "llm" && !preferences.timing_connection_onboarding_complete
+                    && (!options.llm_base_url || !options.llm_model)
+                ) {
+                    setPhase("connection");
+                    return;
+                }
                 const next = await manageModels("verify", undefined, true);
                 started = next;
                 if (!current) return;
@@ -116,7 +142,7 @@ export function StartupGate({ children, onSettings }: { children: React.ReactNod
         );
         setSelected(
             !models.onboarding_complete
-                ? ["whisper", (prefState?.lang || "en-US").startsWith("zh") ? "ctc-zh" : "ctc", "demucs"]
+                ? [(prefState?.lang || "en-US").startsWith("zh") ? "ctc-zh" : "ctc"]
                 : downloadable.map(issue => issue.kind),
         );
         setPhase(
@@ -245,6 +271,38 @@ export function StartupGate({ children, onSettings }: { children: React.ReactNod
         retryScope.current = phase === "environment_failed" ? "environment" : "models";
         setAttempt(value => value + 1);
     };
+    const continueSetup = async (backend?: "llm" | "whisper", skip = false) => {
+        if (lock.current) return;
+        lock.current = true;
+        setBusy(true);
+        setError("");
+        try {
+            await updateSettings(
+                phase === "migration"
+                    ? {
+                        timing_backend_migration_complete: true,
+                        auto_timing_v2_options: {
+                            ...connection,
+                            alignment_backend: backend || connection.alignment_backend,
+                            offline: backend === "llm" && connection.alignment_backend !== "llm"
+                                ? false
+                                : connection.offline,
+                        },
+                    }
+                    : {
+                        timing_connection_onboarding_complete: true,
+                        ...(!skip ? { auto_timing_v2_options: connection } : {}),
+                    },
+            );
+            retryScope.current = "models";
+            setAttempt(value => value + 1);
+        } catch (e) {
+            setError(backendMessageText(e, lang.backendMessages));
+        } finally {
+            lock.current = false;
+            setBusy(false);
+        }
+    };
     const size = report?.models.filter(model => selected.includes(model.kind)).reduce(
         (sum, model) => sum + model.download_bytes,
         0,
@@ -293,15 +351,34 @@ export function StartupGate({ children, onSettings }: { children: React.ReactNod
                 )}
             </div>
             <Modal
-                open={["ask", "configure", "issues"].includes(phase)}
+                open={["ask", "configure", "issues", "migration", "connection"].includes(phase)}
                 onClose={() => {
-                    if (!busy && ["ask", "configure", "issues"].includes(phase)) void finish();
+                    if (busy) return;
+                    if (phase === "migration") {
+                        setReady(true);
+                        return;
+                    }
+                    if (phase === "connection") {
+                        void continueSetup(undefined, true);
+                        return;
+                    }
+                    if (["ask", "configure", "issues"].includes(phase)) void finish();
                 }}
                 ariaLabel={t.title}
                 modalClassName="confirm-modal"
                 exitMs={0}
             >
-                <h2>{t.title}</h2>
+                <h2>
+                    {phase === "migration"
+                        ? lang.timingV2.alignmentBackend
+                        : phase === "connection"
+                        ? lang.timingV2.llmConnection
+                        : t.title}
+                </h2>
+                {phase === "migration" && <p className="confirm-message">{lang.timingV2.backendMigration}</p>}
+                {phase === "connection" && (
+                    <TimingLLMConnection options={connection} onChange={setConnection} lang={lang} />
+                )}
                 {phase === "ask" && <p className="confirm-message">{t.ask}</p>}
                 {phase === "issues"
                     && report?.startup_issues.map(issue => (
@@ -325,7 +402,9 @@ export function StartupGate({ children, onSettings }: { children: React.ReactNod
                         title={lang.autoTimingLanguages[language]}
                         checked={selected.includes(kind)}
                         onChange={checked =>
-                            setSelected(old => checked ? [...old, kind] : old.filter(value => value !== kind))}
+                            setSelected(old =>
+                                checked ? [...old, kind] : old.filter(value => value !== kind)
+                            )}
                     />
                 ))}
                 {phase === "configure" && network && (
@@ -333,31 +412,61 @@ export function StartupGate({ children, onSettings }: { children: React.ReactNod
                 )}
                 {phase === "configure" && <p>{t.requiredSize}: {formatBytes(size)}</p>}
                 {error && <MessageText type="error">{error}</MessageText>}
-                <DialogActionRow>
-                    <Button disabled={busy} onClick={() => void finish()}>{t.later}</Button>
-                    {phase === "issues" && report?.startup_issues.some(issue => issue.action === "configure")
-                        && <Button disabled={busy} onClick={() => void finish(true)}>{lang.ui.settings}</Button>}
-                    {phase === "issues" && report?.startup_issues.some(issue => issue.action === "verify")
-                        && <Button disabled={busy} onClick={retry}>{t.retry}</Button>}
-                    {selected.length > 0 && (
-                        <Button
-                            tone="primary"
-                            disabled={busy || !network
-                                || (!report?.onboarding_complete && !selected.some(kind => kind.startsWith("ctc")))}
-                            onClick={() => {
-                                if (phase === "configure") void download();
-                                else {
-                                    setError("");
-                                    setPhase("configure");
-                                }
-                            }}
-                        >
-                            {phase === "issues" && report?.startup_issues.every(issue => issue.status === "corrupt")
-                                ? t.repair
-                                : lang.timingV2.download}
-                        </Button>
+                {phase === "migration"
+                    ? (
+                        <DialogActionRow>
+                            <Button disabled={busy} onClick={() => void continueSetup(connection.alignment_backend)}>
+                                {lang.timingV2.keepBackend}
+                            </Button>
+                            <Button disabled={busy} tone="primary" onClick={() => void continueSetup("llm")}>
+                                {lang.timingV2.switchLLM}
+                            </Button>
+                        </DialogActionRow>
+                    )
+                    : phase === "connection"
+                    ? (
+                        <DialogActionRow>
+                            <Button disabled={busy} onClick={() => void continueSetup(undefined, true)}>
+                                {t.later}
+                            </Button>
+                            <Button
+                                disabled={busy || !connection.llm_base_url.trim() || !connection.llm_model.trim()}
+                                onClick={() => void continueSetup()}
+                            >
+                                {lang.translation.save}
+                            </Button>
+                        </DialogActionRow>
+                    )
+                    : (
+                        <DialogActionRow>
+                            <Button disabled={busy} onClick={() => void finish()}>{t.later}</Button>
+                            {phase === "issues" && report?.startup_issues.some(issue => issue.action === "configure")
+                                && <Button disabled={busy} onClick={() => void finish(true)}>{lang.ui.settings}
+                                </Button>}
+                            {phase === "issues" && report?.startup_issues.some(issue => issue.action === "verify")
+                                && <Button disabled={busy} onClick={retry}>{t.retry}</Button>}
+                            {(selected.length > 0 || phase === "configure") && (
+                                <Button
+                                    tone="primary"
+                                    disabled={busy || !network
+                                        || (!report?.onboarding_complete
+                                            && !selected.some(kind => kind.startsWith("ctc")))}
+                                    onClick={() => {
+                                        if (phase === "configure") void download();
+                                        else {
+                                            setError("");
+                                            setPhase("configure");
+                                        }
+                                    }}
+                                >
+                                    {phase === "issues"
+                                            && report?.startup_issues.every(issue => issue.status === "corrupt")
+                                        ? t.repair
+                                        : lang.timingV2.download}
+                                </Button>
+                            )}
+                        </DialogActionRow>
                     )}
-                </DialogActionRow>
             </Modal>
             {active && (
                 <progress

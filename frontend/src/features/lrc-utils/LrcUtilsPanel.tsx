@@ -6,43 +6,7 @@ import { Button, Input } from "../../ui/index.js";
 import { Message } from "../../ui/Message.js";
 import { Modal } from "../../ui/Modal.js";
 import { toastPubSub } from "../../ui/Toast.js";
-
-function shiftTimestamps(text: string, offsetMs: number): { text: string; count: number } {
-    if (!offsetMs) return { text, count: 0 };
-    let count = 0;
-    const result = text.replace(
-        /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g,
-        (_match, min: string, sec: string, ms = "0") => {
-            count++;
-            const totalMs = parseInt(min) * 60_000 + parseInt(sec) * 1_000 + parseInt(ms.padEnd(3, "0"));
-            const shifted = totalMs + offsetMs;
-            if (shifted < 0) return "[00:00.00]";
-            const m = Math.floor(shifted / 60_000);
-            const s = Math.floor((shifted % 60_000) / 1_000);
-            const c = Math.floor((shifted % 1_000) / 10);
-            return `[${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(c).padStart(2, "0")}]`;
-        },
-    );
-    return { text: result, count };
-}
-
-function linearTransform(text: string, a: number, b: number): { text: string; count: number } {
-    let count = 0;
-    const result = text.replace(
-        /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g,
-        (_match, min: string, sec: string, ms = "0") => {
-            count++;
-            const totalMs = parseInt(min) * 60_000 + parseInt(sec) * 1_000 + parseInt(ms.padEnd(3, "0"));
-            const transformed = Math.round(a * totalMs + b);
-            if (transformed < 0) return "[00:00.00]";
-            const m = Math.floor(transformed / 60_000);
-            const s = Math.floor((transformed % 60_000) / 1_000);
-            const c = Math.floor((transformed % 1_000) / 10);
-            return `[${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(c).padStart(2, "0")}]`;
-        },
-    );
-    return { text: result, count };
-}
+import { linearTransform, shiftTimestamps } from "./timestampTransform.js";
 
 function removeTags(text: string): { text: string; count: number } {
     const lines = text.split("\n");
@@ -105,7 +69,7 @@ export const LrcUtilsPanel: React.FC<{
     open: boolean;
     text: string;
     onClose: () => void;
-    onApply: (newText: string) => void;
+    onApply: (newText: string) => boolean | void | Promise<boolean | void>;
 }> = ({ open, text, onClose, onApply }) => {
     const [offsetMs, setOffsetMs] = useState("0");
     const [transformA, setTransformA] = useState("1");
@@ -117,10 +81,10 @@ export const LrcUtilsPanel: React.FC<{
     const u = lang.ui;
 
     const apply = useCallback(
-        (label: string, transform: (t: string) => { text: string; count: number }) => {
+        async (label: string, transform: (t: string) => { text: string; count: number }) => {
             const { text: newText, count } = transform(text);
             if (newText !== text) {
-                onApply(newText);
+                if (await onApply(newText) === false) return;
                 clearMessage();
                 toastPubSub.pub({
                     type: "success",
@@ -134,7 +98,7 @@ export const LrcUtilsPanel: React.FC<{
         [clearMessage, text, onApply, tu.linesChanged, tu.noChanges],
     );
 
-    const handleOverwrite = useCallback(() => {
+    const handleOverwrite = useCallback(async () => {
         if (!overwriteText.trim()) return;
         const timedLines = text.match(/^\[\d{1,3}:\d{2}(?:\.\d{1,3})?\].*$/gm) || [];
         const overwriteLines = overwriteText.split("\n").filter((l) => l.trim());
@@ -161,7 +125,7 @@ export const LrcUtilsPanel: React.FC<{
         });
         const nonTimed = text.split("\n").filter((l) => !/^\[\d{1,3}:\d{2}(?:\.\d{1,3})?\]/.test(l));
         const result = [...newLines, ...(nonTimed.length ? [""] : []), ...nonTimed].join("\n");
-        onApply(result);
+        if (await onApply(result) === false) return;
         toastPubSub.pub({ type: "success", text: tu.overwriteReplaced.replace("{count}", String(changed)) });
     }, [
         clearMessage,

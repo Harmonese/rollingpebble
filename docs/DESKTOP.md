@@ -57,6 +57,35 @@ If the backend package is not installed into the Python used by Tauri:
 PYTHON="$PWD/.venv/bin/python" pnpm desktop:dev
 ```
 
+## System Player (macOS)
+
+macOS packaging requires CMake to build the pinned, checksum-verified
+[MediaRemote Adapter](https://github.com/ungive/mediaremote-adapter). The app
+bundles its framework, script and license. External sync uses a private macOS
+interface that can change with OS updates. NetEase Cloud Music is the
+acceptance target; other players are unverified and require a usable timeline.
+Only macOS Apple Silicon desktop builds include it. The entry is visible by
+default in the bundled app; playback monitoring starts only when selected.
+
+Build an installer with `pnpm exec tauri build --bundles dmg`. Open the DMG,
+drag Rolling Pebble into Applications, and launch it normally. For developer
+smoke tests that must not touch existing projects, launch the installed app
+using an isolated data directory:
+
+```sh
+LRC_ROLLER_DATA_DIR="$(mktemp -d)" \
+  "/Applications/Rolling Pebble.app/Contents/MacOS/rollingpebble-desktop"
+```
+
+Start a track in NetEase Cloud Music and open **Audio → System Player**, then connect. Connecting pauses only the app-local audio, leaving the external player untouched. Following another track or player does not send pause/play commands. Import
+or paste plain lyrics, without importing audio, and time a few lines. Check
+pause/resume, forward/backward seeks, speed feedback (or a clear unsupported state), a signed offset, and switching tracks
+or apps. Tracks and players follow automatically without confirmation or pause commands.
+Save, reopen, and export the LRC; the connection must not be restored and
+Auto Timing must still require local audio. To assess timing accuracy, compare
+stamps against a test track with known cue times; display precision is not a
+guarantee of synchronization accuracy.
+
 ## Build Python Sidecar
 
 Prepare a Python 3.12 build-script environment once:
@@ -121,7 +150,7 @@ artifacts elsewhere; exported installer paths remain stable.
 The Tauri config bundles `desktop/bin/rollingpebble-backend*` into the app resources under `bin/`, where the desktop shell can discover it automatically.
 The build also downloads pinned Python 3.12 into `desktop/python-runtime/` and bundles it under `python-runtime/`. `desktop/engine/` contains the wheelhouse, hashed requirements, FFmpeg and license notices. Both are generated and ignored by Git.
 
-`desktop/prepare_engine.py` builds py-roller 0.10.3 from commit `6d3ded2537c7a6d6b444c18571581d6919dea409`, not from an installed development environment. It obtains the source under ignored `build/py-roller-source`, or uses `ROLLINGPEBBLE_ENGINE_SOURCE`. Native neural dependencies must have compatible binary wheels. Source-only pure Python dependencies are built on the build machine. `desktop/engine-macos-arm64.lock` pins dependency versions/hashes. Changing dependencies requires an explicit lock update and another native audit. Demucs 4.1.0 is required for the upstream `--clip-mode none` command. `desktop/prepare_ffmpeg.py` builds FFmpeg 7.1 from a checksum-pinned source archive using Xcode on the build machine; its source, license and build flags accompany the executable.
+`desktop/prepare_engine.py` builds py-roller 0.11.0 from commit `0d418ddd4c6d386f6b59a44d40778f726e93447c`, not from an installed development environment. It obtains the source under ignored `build/py-roller-source`, or uses `ROLLINGPEBBLE_ENGINE_SOURCE`. Native neural dependencies must have compatible binary wheels. Source-only pure Python dependencies are built on the build machine. `desktop/engine-macos-arm64.lock` pins dependency versions/hashes. Changing dependencies requires an explicit lock update and another native audit. Demucs 4.1.0 is required for the upstream `--clip-mode none` command. `desktop/prepare_ffmpeg.py` builds FFmpeg 7.1 from a checksum-pinned source archive using Xcode on the build machine; its source, license and build flags accompany the executable.
 
 ## Notes
 
@@ -196,3 +225,12 @@ See [Windows setup and validation](WINDOWS_X86_64.md). The shared
 installer. Windows has its own Python checksum and CPU engine lock. Native PE
 audits, offline relocated component checks and an installed-app smoke test cover
 the platform-specific runtime layout and backend process cleanup.
+
+System Player routes integer speeds through the upstream MediaRemote Adapter 0.7.7 `speed` entry point. Fractional speeds use Rolling Pebble's bundled extension: command 19 with `kMRMediaRemoteOptionPlaybackRate`, preserving the decimal multiplier. Missing symbols, rejected commands, non-success execution replies and timeouts fail the operation; a transport acknowledgement alone is not success. The existing UI also requires the reported playback rate to match. The original integer entry point uses a predefined-speed field, so its actual effect remains player-dependent. NetEase rate commands remain disabled in both frontend and native code: a standalone test on client 3.1.13 returned handler status 404 (`UnsupportedCommand`) for the parameterized command. No Chromium debugging or client-internal control is installed.
+
+The extension is compiled into the existing framework during packaging, preserving the upstream license and launcher copyright. Its isolated parsing, bounds, precision and reply checks can be run without controlling a player:
+
+```sh
+clang -fobjc-arc -fblocks -framework Foundation -Wall -Wextra -Werror desktop/mediaremote/test_fractional_rate.m -o /tmp/rollingpebble-rate-test
+/tmp/rollingpebble-rate-test
+```

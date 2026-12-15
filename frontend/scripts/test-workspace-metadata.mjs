@@ -49,7 +49,7 @@ const domain = await load("domain/lyrics/lyricsDocument.ts", {
 const lrc = await load("shared/lrc.ts", {});
 const { useLyricsDocument } = await load("app/lyrics/useLyricsDocument.ts", {
     react,
-    "../../shared/editorDraft.js": { editorDraftError: () => null },
+    "../../shared/editorDraft.js": { editorDraftError: () => null, setEditorRecovery() {} },
     "../../domain/lyrics/translationDocument.js": translation,
     "../../shared/appContext.js": { appContext: {} },
     "../../ui/ConfirmDialog.js": { useConfirmDialog: () => async () => "confirm" },
@@ -105,11 +105,67 @@ document.dispatch({
     payload: { text: "[ti:]\nImported", options, preserveMetadata: true, metadataOrigin: "lyrics" },
 });
 render();
-assert.equal(document.editorMeta.track, "");
-assert.equal(document.metadataSources.track, "lyrics");
-document.importText("");
+assert.equal(document.metadataSources.track, "manual");
+assert.equal(document.editorMeta.track, "Legacy");
+document.importText("", false, true);
 render();
 assert.deepEqual(document.metadataSources, {});
 assert.equal(document.editorMeta.track, "");
 assert.equal(document.state.marks.length, 0);
 console.log("Metadata sources: automatic, manual, lyrics, cleared values, reload, legacy and reset passed.");
+
+// Lyrics imports can update automatic values, but cannot overwrite manually edited/cleared fields.
+document.importText("[ti:Song A]\n[ar:Artist A]\n[al:Album A]\nLine", true);
+render();
+assert.equal(document.metadataSources.track, "lyrics");
+document.dispatch({ type: A.info, payload: { name: "ar", value: "My artist" } });
+render();
+document.dispatch({ type: A.info, payload: { name: "al", value: "" } });
+render();
+await document.importText("[ti:Song B]\n[ar:Artist B]\n[al:Album B]\nOther line", true);
+render();
+assert.equal(document.editorMeta.track, "Song B");
+assert.equal(document.editorMeta.artist, "My artist");
+assert.equal(document.editorMeta.album, "");
+assert.equal(document.metadataSources.artist, "manual");
+document.dispatch({
+    type: A.parse,
+    payload: {
+        text: "[ti:Song C]\n[ar:Artist C]\n[al:Album C]\nImported",
+        options,
+        preserveMetadata: true,
+        metadataOrigin: "lyrics",
+    },
+});
+render();
+assert.equal(document.editorMeta.track, "Song C");
+assert.equal(document.editorMeta.artist, "My artist");
+assert.equal(document.editorMeta.album, "");
+// Restoring Auto without an available source unlocks the current value across saves/reopens.
+document.updateSources({ ...document.metadataSources, artist: null, album: null });
+render();
+const automaticSnapshot = {
+    metadata: document.editorMeta,
+    metadata_sources: document.metadataSources,
+    synced_lyrics: document.syncedLyrics,
+};
+document.importProject(automaticSnapshot);
+render();
+assert.equal(document.metadataSources.artist, null);
+await document.importText("[ar:Updated artist]\n[al:Updated album]\nNew", true);
+render();
+assert.equal(document.editorMeta.artist, "Updated artist");
+assert.equal(document.editorMeta.album, "Updated album");
+console.log(
+    "Unified metadata policy: manual/empty protection through both lyric import paths, automatic source replacement and restored-auto persistence passed.",
+);
+const originalSources = { ...document.metadataSources }, originalText = document.syncedLyrics;
+await document.importText("[ti:Replacement]\nDifferent", true, false, "lyrics", {
+    provenance: { source: "lrclib", lrclib_id: 12 },
+});
+render();
+await document.dispatch({ type: A.undoDocument, payload: undefined });
+render();
+assert.equal(document.syncedLyrics, originalText);
+assert.deepEqual(document.metadataSources, originalSources);
+console.log("Atomic import undo restores metadata ownership with the lyric document.");

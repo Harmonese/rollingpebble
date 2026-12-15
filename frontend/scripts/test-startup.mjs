@@ -8,6 +8,7 @@ const compiled = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
 let slots, cursor, effects, cleanups, runtime, calls, resolveReady, rejectReady, modelCalls;
+let preferences, preferenceWrites, failPreferences;
 const react = {
     useState(initial) {
         const index = cursor++;
@@ -60,9 +61,17 @@ new Function("require", "exports", compiled)(name => {
             getModels: async () => ({ models: [], startup_issues: [] }),
         };
     }
-    if (name.includes("api/settings")) return { settings: async () => ({}) };
+    if (name.includes("api/settings")) return {
+        settings: async () => preferences,
+        updateSettings: async value => {
+            if (failPreferences) throw new Error("Settings failed");
+            preferenceWrites.push(value);
+            Object.assign(preferences, value);
+        },
+    };
     if (name.includes("ModelDownloadFields")) return { modelNetwork: value => value };
     if (name.includes("api/request")) return { backendMessageText: e => String(e) };
+    if (name.includes("api/timingV2")) return { defaultTimingOptions: { alignment_backend: "llm", llm_base_url: "", llm_model: "", offline: false } };
     if (name.includes("ui/index")) return { Button: "Button" };
     return {};
 }, exports);
@@ -73,6 +82,9 @@ function reset(bundled = true) {
     cleanups = [];
     calls = [];
     modelCalls = 0;
+    preferences = { timing_backend_migration_complete: true, timing_connection_onboarding_complete: true };
+    preferenceWrites = [];
+    failPreferences = false;
     runtime = { startup_preparation: bundled, settings: { auto_timing_v2_options: { audio_mode: "vocals" } } };
 }
 function render() {
@@ -127,6 +139,43 @@ resolveReady();
 await settle();
 assert.equal(render().type, "main", "an abandoned check must not open the workspace");
 console.log("Startup: readiness gate, saved Vocals capability, WebUI fallback, repair, continue and cleanup passed.");
+
+reset();
+preferences = { timing_backend_migration_complete: false, timing_connection_onboarding_complete: false,
+    auto_timing_v2_options: { alignment_backend: "whisper", alignment_mode: "unordered", language: "zh", audio_mode: "mix", offline: true } };
+render();
+await settle();
+resolveReady();
+await settle();
+assert.equal(modelCalls, 0, "migration must precede model scope selection");
+find(render(), lang.timingV2.switchLLM).props.onClick();
+await settle();
+render();
+await settle();
+assert.equal(preferences.auto_timing_v2_options.alignment_backend, "llm");
+assert.equal(preferences.auto_timing_v2_options.alignment_mode, "unordered");
+assert.equal(preferences.auto_timing_v2_options.offline, false);
+assert.ok(preferences.timing_backend_migration_complete);
+find(render(), lang.modelSetup.later).props.onClick();
+await settle();
+render();
+await settle();
+assert.ok(preferences.timing_connection_onboarding_complete);
+assert.equal(render().props.children, "workspace");
+
+reset();
+preferences.timing_backend_migration_complete = false;
+render();
+await settle();
+resolveReady();
+await settle();
+failPreferences = true;
+find(render(), lang.timingV2.switchLLM).props.onClick();
+await settle();
+assert.equal(preferences.timing_backend_migration_complete, false);
+assert.ok(find(render(), lang.timingV2.switchLLM), "save failure retains migration choice");
+assert.equal(modelCalls, 0);
+console.log("Startup migration: saved choice, preserved mode, optional configuration and failed-save protection passed.");
 
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const illustrationSource = await readFile(new URL("../src/app/branding/Illustrations.tsx", import.meta.url), "utf8");

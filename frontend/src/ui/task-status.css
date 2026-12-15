@@ -21,6 +21,7 @@
 .studio-progress-head,
 .studio-progress-meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
@@ -34,7 +35,7 @@
 
 .studio-progress-head b {
     min-width: 0;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
     color: var(--theme-color);
     font-size: 0.78rem;
     font-weight: 750;
@@ -78,6 +79,7 @@
     color: var(--studio-muted);
     font-style: normal;
     opacity: 0.82;
+    margin-left: auto;
 }
 
 @keyframes studio-progress-indeterminate {

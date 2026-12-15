@@ -82,6 +82,24 @@
         "gist": "Github Gist",
         "preferences": "设置"
     },
+    "externalPlayer": {
+        "connect": "连接",
+        "disconnect": "断开",
+        "netease": "网易云音乐",
+        "playing": "播放中",
+        "paused": "已暂停",
+        "waiting": "正在等待已连接曲目的有效时间轴",
+        "offset": "打轴偏移（毫秒）",
+        "follow": "跟随新曲目",
+        "confirm": "改为跟随「{title}」记录新时间戳？现有歌词和时间戳不会更改。",
+        "useLocal": "使用本地音频",
+        "controlFailed": "播放控制失败，请重试。",
+        "rateUnsupported": "此播放器不支持倍速调整。",
+        "source": "系统播放器",
+        "syncRate": "同步速度",
+        "syncRateHint": "与网易云的倍速保持一致，仅校准 Rolling Pebble 的时钟。",
+        "systemRate": "系统上报"
+    },
     "audio": {
         "loadAudio": "加载音频",
         "play": "播放",
@@ -509,6 +527,9 @@
         "mixed": "混合",
         "upload": "上传",
         "downloadLRC": "下载 LRC",
+        "lrcSaved": "LRC 已保存。",
+        "lrcDownloadStarted": "已发起 LRC 下载，保存位置由浏览器设置决定。",
+        "lrcSaveFailed": "LRC 保存失败，请重试。",
         "selectAllCopy": "全选复制",
         "copiedToClipboard": "已复制到剪贴板。",
         "copyFailed": "复制失败。",
@@ -619,7 +640,11 @@
         "markCurrentLine": "标记当前行",
         "insertMarkedLine": "插入标记歌词",
         "clearLyricMark": "清除标记",
-        "undoMarkedLine": "撤销插入 / 整行删除"
+        "undoMarkedLine": "撤销歌词／译文修改",
+        "audioPanel": "音频",
+        "lyricsPanel": "歌词",
+        "restoreAutoMetadata": "恢复自动",
+        "restoreAutoMetadataHint": "解除手动保护，跟随当前音源；无音源时等待下一次导入。"
     },
     "about": {
         "hotkeySeekSelected": "跳到选中行时间",
@@ -685,6 +710,9 @@
         "unhealthy": "异常"
     },
     "backendMessages": {
+        "timing.llm_config": "请在设置中配置自动打轴的大模型连接。",
+        "timing.llm_key": "请为此自动打轴服务配置有效的 API 密钥。",
+        "timing.llm_unsupported": "请在设置中准备随附的 py-roller 0.11 环境。",
         "timing.retry_input_changed": "任务输入已变化，请开始新任务。",
         "translation.url": "API 或代理地址无效。",
         "translation.https": "远程服务请使用 HTTPS。",
@@ -825,6 +853,14 @@
         "runtime.multilingual_failed": "多语言发音组件不可用，请在设置中修复。"
     },
     "timingV2": {
+        "alignmentBackend": "对齐后端",
+        "llmConnection": "大模型连接",
+        "llmExperimental": "大模型 · 实验性",
+        "llm": "大模型匹配",
+        "alignment": "细化时间轴",
+        "llmHint": "LLM 会将歌词及压缩 CTC 声学证据发送至配置的服务；音频留在本机，仅提供最终审阅结果。",
+        "llmTimeout": "API 超时（秒）",
+        "llmOffline": "仅使用缓存的大模型响应",
         "alignmentMode": "对齐模式",
         "ordered": "按歌词顺序",
         "unordered": "不限定顺序",
@@ -918,7 +954,10 @@
         "removeBatch": "删除此批次的全部结果、草稿和日志？工程及已应用的歌词将保留。",
         "submitting": "正在提交任务…",
         "batchProgress": "批次进度：已结束 {done} / {total}",
-        "selectionChanged": "工程列表已变化，请检查勾选后重新开始。"
+        "selectionChanged": "工程列表已变化，请检查勾选后重新开始。",
+        "backendMigration": "是否将 Auto Timing 默认后端改为 LLM？保留当前的模式、语言与音源。",
+        "keepBackend": "保留当前后端",
+        "switchLLM": "改用 LLM"
     },
     "storageV3": {
         "location": "存储位置",

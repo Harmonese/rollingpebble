@@ -1,5 +1,14 @@
 # Architecture
 
+## LRC export
+
+Desktop LRC export uses the `save_lrc_file` native command from the editor,
+synchronizer and timing preview. A parented system Save dialog chooses the destination;
+only the selected path is written, as UTF-8. Success is reported after writing finishes,
+cancellation is silent, and failures show an error toast. One pending export prevents
+duplicate dialogs. Browser exports use the browser download mechanism and report
+that a download started; browser preferences control the destination.
+
 ## Translation
 
 Normal workspace lines carry stable IDs, optional translated text and source snapshots.
@@ -7,12 +16,12 @@ Version 1 `lyric_document` accompanies the original LRC in project saves and tem
 server-backed workspace recovery. Mismatched source LRC invalidates restoration rather than binding by
 position. Source comparison ignores only CRLF/CR/LF differences; rejected restoration
 does not erase the stored document merely by opening a project. Timing changes preserve identities; conservative text reconciliation keeps
-unique matches, asks before ambiguous losses and supports one-operation restoration.
+unique matches and asks before ambiguous losses. A bounded, session-only document history coordinates replacement, generated translations, timing, metadata ownership, provenance and row edits. Undo/redo survives view changes and autosave, and resets on workspace loading. Raw unfinished text retains its local input history. Confirmed replacements form one atomic history entry; selection, playback and mark changes do not create entries.
 The bilingual Editor uses two continuous CodeMirror 6 documents with one logical line per
 stable lyric ID. Both show LRC timestamps; only the source can change timing. Transaction
 filters reject structural changes and protect translated timestamps. Same-size multi-line
-edits commit atomically through `editPair`, with shared local undo/redo; external document
-updates clear that history. Invalid source timestamps remain editable but block saving,
+edits commit atomically through `editPair`, with document undo/redo shared across views. Local invalid-input history remains inside the paired editor; external document
+updates clear only that local history. Invalid source timestamps remain editable but block saving,
 navigation and export through the shared editor-draft guard.
 Natural wrapped heights are measured for all lines (including offscreen lines); line
 decorations add visual height without changing text or clipboard content. Both virtual
@@ -23,7 +32,7 @@ creating a persistent project.
 
 `translation.py` owns independent session-only async tasks and versioned default translation instructions.
 Connection preferences persist an editable `prompt`; GET also returns `default_prompt` for reset.
-The version 4 English default uses the supplied literary translation instructions, allowing meaning to shift to an adjacent line only when grammatical coherence requires it; saved prompts are not overwritten on upgrade and are independent of UI locale.
+The version 5 English default uses the supplied literary translation instructions, allowing meaning to shift to an adjacent line only when grammatical coherence requires it; saved prompts are not overwritten on upgrade and are independent of UI locale.
 Each job captures its prompt at creation. Noneditable ID/JSON output rules are appended separately,
 and strict result validation still applies. Legacy settings without a prompt use the default.
 The `/api/translation` router checks application origin and write headers. Connections
@@ -52,7 +61,7 @@ assets; desktop engine binaries are separate platform resources.
 ## Workspace
 
 `app/projects/useProjectWorkspace` owns temporary audio, saved project identity,
-dirty state and save coordination. New Project resets transient state and draft identity after the save/discard guard. Audio replacement preserves lyrics while updating audio-owned metadata; manual and explicit lyric metadata (including empty values) are protected. Optional per-field metadata_sources persist this ownership; legacy nonempty fields are protected. Local and NetEase audio use the same transient import flow. Lyrics imports merge explicit metadata. Only Save
+dirty state and save coordination. New Project resets transient state and draft identity after the save/discard guard. Audio replacement preserves lyrics while updating automatic metadata; only manual edits (including manually cleared values) are protected. Audio and explicit lyric imports may replace each other’s automatic fields, but neither replaces manual fields. Optional per-field metadata_sources persist this ownership; legacy nonempty fields are protected. Local and NetEase audio use the same transient import flow. Lyrics imports merge explicit metadata and reapply protected manual values after parsing. Restore Auto clears manual ownership and immediately applies current audio metadata when available; without a source, explicit null ownership persists the unlocked current value. Project loading distinguishes this explicit null from absent legacy provenance. Only Save
 Project and starting single-project Auto Timing create persistent projects.
 
 First saves use `PUT /api/projects/drafts/{draft_id}` with a stable UUID and staged
@@ -86,15 +95,17 @@ only to the main window at its current loopback origin; the backend remains aliv
 until saving completes or the user explicitly discards.
 
 The normal lyric reducer owns selection, timestamp edits, mark snapshots and
-bounded insertion/deletion undo. Preview creates a separate reducer instance.
+bounded document undo. Preview creates a separate reducer instance.
 Only the visible editor is mounted, so keyboard handlers cannot edit both
 documents. Player state is shared, but preview editing is disabled when its
 source project/audio no longer matches.
 
+Editor navigation awaits the shared commit promise before continuing the user's requested action. Blur never opens a destructive decision. Cancelling a commit retains recovery text and cancels navigation without a save-failure warning. Autosave commits only unambiguous text; destructive reconciliation waits for an explicit action. Import/tool callbacks return their completion result, and update UI only on success. Timing Apply combines its replacement/partial/empty and translation-loss consequences in one confirmation.
+
 ## Protocol v2
 
-The desktop pins py-roller 0.10.3, source commit `6d3ded2`. The compatibility
-gate accepts `>=0.10.3,<0.11` with protocol 2. There is no v1 fallback.
+The desktop pins py-roller 0.11.0, source commit `0d418ddd4c6d386f6b59a44d40778f726e93447c`. The compatibility
+gate accepts `>=0.11.0,<0.12` with protocol 2. There is no v1 fallback.
 
 ```text
 runtime-python -m pyroller run --request /absolute/run/request.json
@@ -121,6 +132,33 @@ field are interpreted as unordered, while new installations default to ordered.
 
 The host uses no private py-roller algorithm modules or research configuration.
 Whisper finds sung occurrences; CTC refines their times. Options carry auto/en/zh/zh-en/mul. One pinned adapter invokes `pyroller.language.resolve_language` in the managed interpreter before model admission. Requests freeze the resolved language while run records retain the requested Auto; batch children resolve independently. Review snapshots and final artifacts must match the frozen language/backend. The host never represents scores as accuracy or verification.
+
+The released engine accepts `alignment_backend=llm`, the host default with ordered mode.
+Upgrade preferences ask once before changing backend; legacy task defaults remain Whisper.
+Doctor/models commands explicitly disable manual CLI config; run --request must not receive --no-config.
+The optional session-only connection probe tests JSON-object and max_completion_tokens against the configured endpoint without lyrics or audio. It is cancellable, does not acquire the inference lock and never runs automatically.
+LLM endpoint/model/timeout/offline intent are frozen in run options; the source
+fingerprint is retained for local builds. LLM runs require CTC and optional Demucs,
+never Whisper. Snapshot and final alignment backend identities must agree with
+the request; missing backend identity is interpreted as historical Whisper only.
+
+`auto_timing/llm.py` owns address-bound credentials in a separate keyring namespace,
+with a visible session-only fallback. Only the child environment contains the key.
+A stdlib launcher disables inherited/download proxies, blocks redirects and limits
+urllib network access to the configured Chat Completions endpoint. Anonymous local
+HTTP services are supported. Model loading stays offline and the host model gate
+is unchanged. Cache-only mode forbids API requests. LLM requests use upstream's
+fixed prompt, not the editable Translation prompt, and provide a final snapshot
+without incremental lyrics. Cancellation and orphan recovery cover the launcher
+process group just as they cover ordinary engine invocations.
+
+The released `line-recall-v2` engine first proposes lyric occurrences and coarse
+onsets, then optionally refines their timing with CTC. Failed refinement preserves
+the coarse onset (`timing_method=llm_coarse`); successful refinement reports
+`anchored_ctc`. Only acoustic or mixed correspondences enter the public snapshot.
+Context-only guesses stay in diagnostics and become unresolved rows in ordered
+mode. Both timing methods remain unverified review results. The host preserves
+these optional protocol fields without implementing its own correspondence rules.
 
 ## Execution and Persistence
 
@@ -227,7 +265,7 @@ offline. Runtime health uses doctor.runtime_ok independently of model readiness.
 Model downloads are explicit. One `StartupGate` owns runtime readiness, model checks,
 issue prompts and downloads, keeping the illustration mounted across phases. Environment
 failures can bypass model checks and enter manual editing directly. Fresh installations
-offer shared models plus language-selected CTCs; later startup reports selected missing models and corrupt/failed installed models
+offer only language-selected CTCs by default; later startup reports selected missing models and corrupt/failed installed models
 using the backend `startup_issues` list, shared with Settings. Declining/closing skips only
 the current launch. The onboarding flag controls the initial prompt form, independently
 of preference reset; existing settings without this field count as upgrades.
@@ -235,7 +273,7 @@ of preference reset; existing settings without this field count as upgrades.
 `auto_timing/model_catalog.py` pins required files, sizes, SHA-256, official revisions and
 ModelScope upload commits. The host downloads these files directly without an additional
 SDK. `model_service.py` owns installation receipts, session integrity, transactional
-replacement and model status. Every backend session hashes installed managed files fully;
+replacement and model status. Every backend session hashes currently required managed files fully;
 subsequent inference checks reuse only unchanged file signatures. Explicit model paths
 remain under engine compatibility checks. Single/batch preflight rejects unchecked managed
 models and always forces engine offline mode, including old configurations with offline=false.
@@ -271,13 +309,26 @@ See [desktop packaging](DESKTOP.md) and [release checks](RELEASE.md).
 
 ## Multilingual models and native components
 
-The catalog retains `ctc` for English and adds `ctc-zh` and `ctc-mul`, pinned to upstream and ModelScope commits. `model_prepared_kinds` controls missing reminders; installing another model adds it, deletion retains intent, and preference reset preserves the selection. One validated managed or external CTC suppresses missing managed CTC reminders; corruption, check failures and language-specific run admission remain unchanged. All installed managed weights are hashed at startup. Language-specific external CTC paths map to the engine's single `ctc_model` only after resolution; the old path stays English-only.
+The catalog retains `ctc` for English and adds `ctc-zh` and `ctc-mul`, pinned to upstream and ModelScope commits. `model_prepared_kinds` controls missing reminders; installing another model adds it, deletion retains intent, and preference reset preserves the selection. One validated managed or external CTC suppresses missing managed CTC reminders; corruption, check failures and language-specific run admission remain unchanged. Startup hashes only models required by the saved backend, source and language; unused models are verified before use. Language-specific external CTC paths map to the engine's single `ctc_model` only after resolution; the old path stays English-only.
 
 The base wheel closure includes Mandarin and mul Python dependencies. Bundled eSpeak NG 1.52.0 is built from hashed source without optional system audio libraries. `PHONEMIZER_ESPEAK_LIBRARY` and `ESPEAK_DATA_PATH` point at bundled components. Its source, licenses, build flags and data join the engine manifest. Doctor checks multilingual capability separately; failure leaves verified base capabilities usable. Models remain independent of component repair.
 
-Single retry and batch retry/resume retain the original resolved language. Old records without language are English; active settings without language migrate to Auto. Runtime compatibility requires >=0.10.3,<0.11 and protocol 2.
+Single retry and batch retry/resume retain the original resolved language. Old records without language are English; active settings without language migrate to Auto. Runtime compatibility requires >=0.11.0,<0.12 and protocol 2.
 
 ## Frontend progress and playback
+
+NetEase's native UI speed may not be reflected in MediaRemote's reported rate. System Player offers a separate session-only synchronization rate for NetEase; it changes only the host clock. Native snapshots expose raw source position/timestamp anchors alongside their extrapolated position. Manual calibration ignores older anchors and advances at the chosen rate; newer real anchors correct seeks and playback transitions. Disconnect or another player clears calibration. The speed-command prohibition remains independent of clock reading and calibration.
+
+The macOS desktop shell can supply an optional external timeline for
+manual lyric timing. The workspace binds the player and track for the session;
+external snapshots do not enter local audio events or Auto Timing inputs; followed tracks update all non-manual workspace metadata. Valid track and player changes both follow automatically without confirmation or pause/play commands. The adapter supplies playback changes and a fresh sample is
+requested every second. The UI interpolates against a monotonic clock and stops timestamp capture after three seconds without a valid sample, when no reliable snapshot is available. Display time retains the last valid numeric value independently of command readiness, with a fixed-width tabular clock column. NetEase track identity uses title, artist, album and
+duration because its system item ID changes on seek. A session-only offset
+affects new timestamps, not the playhead or previously stamped lyrics.
+
+`usePlayback` routes the shared footer controls, transport shortcuts and timestamp capture to the local audio adapter or external controller. Local waveform and audio events remain isolated. The Audio source tabs only browse methods; explicit connection/import changes the source. Native external controls allow only play, pause, absolute seek and speed, validate generation/track identity and bounded arguments, and wait for subprocess exit. Frontend state follows fresh samples; speed requires feedback within three seconds. NetEase rate commands are disabled in both the frontend and native boundary. External range gestures keep a local preview and commit once on release, rejecting cancelled, stale-source or unavailable gestures; incoming samples cannot overwrite the preview. Pointer coordinates drive external dragging independently of WebKit native range behavior; pending previews remain until asynchronous acknowledgement, and seek barriers reject late pre-seek samples. Metadata refresh fingerprints include explicit title, artist, album and duration, not only provider identity. Source changes preserve local audio and apply automatic metadata ownership rules. External mode blocks inference starts and makes Review read-only; connection and calibration remain session-only.
+
+System Player keeps the upstream native `speed` command for integer arguments. Fractional arguments use the bundled `adapter_rate_env` extension, sending command 19 with `kMRMediaRemoteOptionPlaybackRate`. It checks execution replies within a bounded wait; unsupported/missing replies fail instead of treating transport acknowledgement as success. The extension is compiled into the existing adapter framework, without client-side debugging or injection into another application.
 
 Auto Timing uses one progress-card position for environment checking, component
 preparation, task submission and engine execution. Preparation consumes the existing

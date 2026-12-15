@@ -1,8 +1,16 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { useAutoTimingState } from "../../domain/auto-timing/useAutoTimingState.js";
 import { useSettingsUpdated } from "../../hooks/useSettingsUpdated.js";
-import { modelName } from "../../shared/api/models.js";
+import {
+    cancelModels,
+    getModels,
+    manageModels,
+    type ModelKind,
+    modelName,
+    waitForModels,
+} from "../../shared/api/models.js";
 import { listProjects } from "../../shared/api/projects.js";
+import { request } from "../../shared/api/request.js";
 import { BackendApiError, backendMessageText } from "../../shared/api/request.js";
 import { type Preparation, waitForRuntime } from "../../shared/api/runtimePreparation.js";
 import { settings } from "../../shared/api/settings.js";
@@ -12,6 +20,7 @@ import {
     getBatch,
     getTiming,
     isRunActive,
+    rememberTimingBackend,
     rememberTimingLanguage,
     resumeBatch,
     retryBatch,
@@ -58,14 +67,14 @@ export const RollerPanel: React.FC<{
     const [selected, setSelected] = useState(new Set<string>());
     const [busy, setBusy] = useState(false);
     const [startup, setStartup] = useState<
-        { stage: "checking" | "preparing" | "submitting"; startedAt: number } | null
+        { stage: "checking" | "preparing" | "models" | "submitting"; startedAt: number } | null
     >(null);
     const [preparing, setPreparing] = useState(false);
     const [prepareFailed, setPrepareFailed] = useState(false);
     const [repairNeeded, setRepairNeeded] = useState(true);
     const intent = useRef(0);
     const actionLock = useRef(false);
-    const languageSaves = useRef<Promise<unknown>>(Promise.resolve());
+    const preferenceSaves = useRef<Promise<unknown>>(Promise.resolve());
     const identity = JSON.stringify([
         props.workspaceId,
         props.workspaceSignature,
@@ -114,6 +123,46 @@ export const RollerPanel: React.FC<{
         }
     };
     const [error, setError] = useState("");
+    const verifyRequired = async (projectIds: string[]) => {
+        const token = ++intent.current;
+        const expected = latestIdentity.current;
+        const current = () => intent.current === token && latestIdentity.current === expected;
+        setPreparing(true);
+        setStartup({ stage: "models", startedAt: Date.now() });
+        try {
+            const requirements = await request<{ kinds: ModelKind[] }>("/api/auto-timing/requirements", {
+                method: "POST",
+                body: JSON.stringify({ project_ids: projectIds, options: at.options }),
+            });
+            if (!current()) return false;
+            const models = await getModels();
+            if (!current()) return false;
+            const kinds = requirements.kinds.filter(kind =>
+                models.models.some(model => model.kind === kind && model.status !== "ready")
+            );
+            if (kinds.length) {
+                const job = await manageModels("verify", kinds);
+                const result = await waitForModels(job, current, () => {});
+                if (!current()) {
+                    await cancelModels(job);
+                    return false;
+                }
+                if (result?.status !== "succeeded") {
+                    throw new BackendApiError("Model verification failed", {
+                        status: 400,
+                        backendMessage: { code: "models.not_verified", params: { models: kinds.join(",") } },
+                    });
+                }
+            }
+            return current();
+        } catch (error) {
+            setStartup(null);
+            throw error;
+        } finally {
+            if (!current()) setStartup(null);
+            setPreparing(false);
+        }
+    };
     const [needsSettings, setNeedsSettings] = useState(false);
     const [diagnostics, setDiagnostics] = useState("");
     const [clock, setClock] = useState(Date.now());
@@ -250,6 +299,7 @@ export const RollerPanel: React.FC<{
         try {
             await action();
         } catch (e) {
+            if (e instanceof Error && e.name === "EditorCommitCancelled") return;
             const message = e instanceof BackendApiError ? e.backendMessage : null;
             const missing = typeof message?.params?.models === "string" ? message.params.models.split(",") : [];
             setError(
@@ -257,7 +307,8 @@ export const RollerPanel: React.FC<{
                     + (missing.length ? ` · ${missing.map(kind => modelName(kind, lang)).join(" / ")}` : ""),
             );
             setNeedsSettings(
-                message?.code === "models.not_verified" || message?.code === "runtime.multilingual_failed",
+                message?.code === "models.not_verified" || message?.code === "runtime.multilingual_failed"
+                    || message?.code === "timing.llm_config" || message?.code === "timing.llm_key",
             );
         } finally {
             setStartup(value => value?.stage === "submitting" ? null : value);
@@ -320,8 +371,12 @@ export const RollerPanel: React.FC<{
             )}
             <AutoTimingFields
                 at={at}
+                onBackendChange={backend => {
+                    preferenceSaves.current = preferenceSaves.current.then(() => rememberTimingBackend(backend))
+                        .catch(e => setError(backendMessageText(e, lang.backendMessages)));
+                }}
                 onLanguageChange={language => {
-                    languageSaves.current = languageSaves.current.then(() => rememberTimingLanguage(language))
+                    preferenceSaves.current = preferenceSaves.current.then(() => rememberTimingLanguage(language))
                         .catch(e => setError(backendMessageText(e, lang.backendMessages)));
                 }}
             />
@@ -333,6 +388,8 @@ export const RollerPanel: React.FC<{
                         ? lang.modelSetup.checkingEnvironment
                         : startup.stage === "preparing"
                         ? lang.modelSetup.preparingEnvironment
+                        : startup.stage === "models"
+                        ? lang.modelSetup.checking
                         : t.submitting}
                     startedAt={startup.startedAt}
                     clock={clock}
@@ -392,10 +449,14 @@ export const RollerPanel: React.FC<{
                             if (!await prepare()) return;
                             setStartup(value => value ? { ...value, stage: "submitting" } : value);
                             if (mode === "batch") {
+                                if (!await verifyRequired([...selected])) return;
+                                setStartup(value => value ? { ...value, stage: "submitting" } : value);
                                 setBatch(await startBatch([...selected], at.options));
                                 return;
                             }
                             const saved = await props.saveWorkspace();
+                            if (!await verifyRequired([saved.project_id])) return;
+                            setStartup(value => value ? { ...value, stage: "submitting" } : value);
                             const input = {
                                 project_id: saved.project_id,
                                 options: at.options,

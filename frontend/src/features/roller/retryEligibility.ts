@@ -1,7 +1,14 @@
-import { isRunActive, type TimingOptions, type TimingRun } from "../../shared/api/timingV2.js";
+import { defaultTimingOptions, isRunActive, type TimingOptions, type TimingRun } from "../../shared/api/timingV2.js";
 
+const normalizedOptions = (options: Partial<TimingOptions>) => ({
+    ...defaultTimingOptions,
+    alignment_backend: "whisper",
+    offline: true,
+    ...options,
+});
 export const timingOptionsEqual = (a: TimingOptions, b: TimingOptions) =>
-    JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+    JSON.stringify(Object.entries(normalizedOptions(a)).sort())
+        === JSON.stringify(Object.entries(normalizedOptions(b)).sort());
 
 export function canRetryTiming(run: TimingRun | null, current: {
     projectId?: string;

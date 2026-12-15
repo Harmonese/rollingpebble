@@ -140,6 +140,9 @@ const mocks = {
     LyricsDocumentActionType: { info: "info", select: "select" },
     convertTimeToTag: String,
 };
+const sourcePolicy = {};
+new Function("exports", ts.transpileModule(await readFile(new URL("../src/features/audio/audioMetadata.ts", import.meta.url), "utf8"), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText)(sourcePolicy);
+Object.assign(mocks, sourcePolicy);
 const source = await readFile(new URL("../src/app/projects/useProjectWorkspace.ts", import.meta.url), "utf8");
 const exports = {};
 new Function(
@@ -370,6 +373,19 @@ assert.equal(lyrics.plainLyrics, "Unsaved edits");
 await reopen("cancel", { clean: true });
 assert.equal(workspace.ready, true, "clean saved workspaces reopen without asking");
 assert.equal(lastConfirmation, null);
+lyrics.metadataSources = {track:"manual",artist:"lyrics",album:"manual"};
+lyrics.editorMeta = {track:"My title",artist:"Imported artist",album:"",duration:1};
+render();
+workspace.updateAudioMetadata({track:"Playing title",artist:"Playing artist",album:"Playing album",duration:10});
+render();
+assert.equal(lyrics.editorMeta.track,"My title");assert.equal(lyrics.editorMeta.artist,"Playing artist");assert.equal(lyrics.editorMeta.album,"");
+workspace.restoreAutomaticMetadata({track:"Playing title",artist:"Playing artist",album:"Playing album",duration:10});
+render();
+assert.equal(lyrics.editorMeta.track,"Playing title");assert.equal(lyrics.editorMeta.album,"Playing album");
+assert.deepEqual(lyrics.metadataSources,{track:"audio",artist:"audio",album:"audio"});
+lyrics.metadataSources={track:"manual"};render();
+workspace.restoreAutomaticMetadata();render();assert.equal(lyrics.metadataSources.track,null);
+console.log("Workspace Restore Auto: protected fields, immediate current-source refresh and no-source unlocking passed.");
 Date.now = realNow;
 console.log(
     "Autosave debounce/deadline, recovery, shortcuts, audio replacement, concurrent edits, save failures and exit guards passed.",

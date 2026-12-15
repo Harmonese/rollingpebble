@@ -26,7 +26,7 @@ from rollingpebble.storage.files import write_project
 
 
 def event(sequence, kind, **fields):
-    return json.dumps(dict(protocol_version=2, engine="py-roller", engine_version="0.10.3",
+    return json.dumps(dict(protocol_version=2, engine="py-roller", engine_version="0.11.0",
                            request_id="test", sequence=sequence, type=kind, **fields))
 
 
@@ -45,7 +45,7 @@ def finish_fixture(tmp_path, lines=None):
         path = tmp_path / name
         path.write_text("", encoding="utf-8")
         artifacts[name] = str(path.resolve())
-    alignment = dict(protocol_version=2, engine="py-roller", engine_version="0.10.3", request_id="test",
+    alignment = dict(protocol_version=2, engine="py-roller", engine_version="0.11.0", request_id="test",
                      status="complete", duration=20, lines=lines)
     Path(artifacts["alignment"]).write_text(json.dumps(alignment), encoding="utf-8")
     Path(artifacts["lrc"]).write_text("".join(f'[00:00.00] {row["text"]}\n' for row in lines), encoding="utf-8")
@@ -53,7 +53,7 @@ def finish_fixture(tmp_path, lines=None):
     return stream, artifacts
 
 
-@pytest.mark.parametrize("version,expected", [("0.9.9", False), ("0.10.0", False), ("0.10.1", False), ("0.10.2", False), ("0.10.3", True), ("0.10.32", True), ("0.11.0", False)])
+@pytest.mark.parametrize("version,expected", [("0.10.3", False), ("0.11.0", True), ("0.11.32", True), ("0.12.0", False)])
 def test_version_gate(version, expected):
     assert compatible(version) is expected
 
@@ -131,9 +131,9 @@ def test_inventory_copy_preserves_unicode():
     assert plain_inventory(text) == "Come on\nCome on\n"
     assert plain_inventory("Hello\n你好") == "Hello\n你好\n"
     with pytest.raises(ValueError):
-        Options(cpu_threads=True)
+        Options(alignment_backend="whisper", offline=True, cpu_threads=True)
     with pytest.raises(ValueError):
-        Options(language="unknown")
+        Options(alignment_backend="whisper", offline=True, language="unknown")
 
 
 def make_record(store, status="running"):
@@ -175,7 +175,7 @@ def service_fixture(tmp_path):
     manager = RuntimeManager(layout)
     manager.python_path("auto").parent.mkdir(parents=True, exist_ok=True)
     manager.python_path("auto").write_text("")
-    manager.update_metadata("auto", {"pyroller_version": "0.10.3", "doctor_report": {
+    manager.update_metadata("auto", {"pyroller_version": "0.11.0", "doctor_report": {
         "protocol_version": 2, "type": "doctor", "runtime_ok": True, "ready": False,
     }})
     runtime = SimpleNamespace(manager=manager, models=SimpleNamespace(require_many=lambda options: None), get_settings=lambda: SimpleNamespace(auto_roller_profile="auto"))
@@ -202,7 +202,7 @@ def test_snapshot_inputs_never_write_project(tmp_path):
     service, layout = service_fixture(tmp_path)
     folder = layout.projects_root / "p1"
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
-    record, _ = service._record(RunRequest(project_id="p1"))
+    record, _ = service._record(RunRequest(project_id="p1", options=Options(alignment_backend="whisper", offline=True)))
     work = service.store.folder(record["id"])
     request = json.loads((work / "request.json").read_text())
     assert not Path(request["output"]).exists()
@@ -215,18 +215,18 @@ def test_untracked_audio_is_not_inferred(tmp_path):
     service, layout = service_fixture(tmp_path)
     write_project(layout.projects_root, ProjectModel(project_id="p1"))
     with pytest.raises(ValueError, match="no audio"):
-        service._input(RunRequest(project_id="p1"))
+        service._input(RunRequest(project_id="p1", options=Options(alignment_backend="whisper", offline=True)))
 
 
 def test_input_version_mismatch(tmp_path):
     service, _ = service_fixture(tmp_path)
     with pytest.raises(ValueError, match="lyrics changed"):
-        service._input(RunRequest(project_id="p1", expected_lyrics="Different"))
+        service._input(RunRequest(project_id="p1", expected_lyrics="Different", options=Options(alignment_backend="whisper", offline=True)))
 
 
 def test_stderr_drained_and_missing_terminal_fails(tmp_path):
     service, _ = service_fixture(tmp_path)
-    record, _ = service._record(RunRequest(project_id="p1"))
+    record, _ = service._record(RunRequest(project_id="p1", options=Options(alignment_backend="whisper", offline=True)))
     record["command"] = [sys.executable, "-c", "import sys; sys.stderr.write('x'*200000); print('broken')"]
     service._execute(record, None)
     assert service.store.get(record["id"])["status"] == "failed"
@@ -244,7 +244,7 @@ def test_cancel_keeps_resource_until_exit(tmp_path, monkeypatch):
         record = service.store.update(record["id"], command=command)
         return record, env
     monkeypatch.setattr(service, "_record", slow)
-    record = service.start(RunRequest(project_id="p1"))
+    record = service.start(RunRequest(project_id="p1", options=Options(alignment_backend="whisper", offline=True)))
     deadline = time.monotonic() + 5
     while record["id"] not in service._processes and time.monotonic() < deadline:
         time.sleep(.01)
@@ -271,7 +271,7 @@ def test_batch_serial_failure_continues(tmp_path, monkeypatch):
         service.store.update(record["id"], status="failed" if record["project_id"] == "p2" else "completed")
         executing.release()
     monkeypatch.setattr(service, "_execute", execute)
-    batch = service.batch(BatchRequest(project_ids=["p1", "p2", "p3"]))
+    batch = service.batch(BatchRequest(project_ids=["p1", "p2", "p3"], options=Options(alignment_backend="whisper", offline=True)))
     deadline = time.monotonic() + 5
     while service.jobs.resource_lock.locked() and time.monotonic() < deadline:
         time.sleep(.01)
@@ -322,7 +322,7 @@ def test_input_disk_failure_retains_failure_record_and_releases_lock(tmp_path, m
         return original(path, *args, **kwargs)
     monkeypatch.setattr(Path, "write_text", fail)
     with pytest.raises(OSError, match="disk full"):
-        service.start(RunRequest(project_id="p1"))
+        service.start(RunRequest(project_id="p1", options=Options(alignment_backend="whisper", offline=True)))
     assert not service.jobs.resource_lock.locked()
     records = service.store.list()
     assert records[0]["status"] == "failed"
@@ -342,7 +342,7 @@ def test_batch_cancel_stops_pending_and_holds_resources(tmp_path, monkeypatch):
         assert release.wait(5)
         service.store.update(record["id"], status="cancelled")
     monkeypatch.setattr(service, "_execute", execute)
-    parent = service.batch(BatchRequest(project_ids=["p1", "p2"]))
+    parent = service.batch(BatchRequest(project_ids=["p1", "p2"], options=Options(alignment_backend="whisper", offline=True)))
     assert entered.wait(5)
     service.cancel(parent["id"])
     assert service.jobs.resource_lock.locked()
@@ -395,7 +395,7 @@ def test_doctor_missing_models_does_not_fail_runtime_job(tmp_path):
 def test_rejected_batch_keeps_parent_and_releases_snapshots(tmp_path, monkeypatch):
     service, _ = service_fixture(tmp_path)
     with pytest.raises(FileNotFoundError):
-        service.batch(BatchRequest(project_ids=["p1", "missing"]))
+        service.batch(BatchRequest(project_ids=["p1", "missing"], options=Options(alignment_backend="whisper", offline=True)))
     assert not service.jobs.resource_lock.locked()
     assert not service.store.list()
 
@@ -473,7 +473,7 @@ def test_retry_rejects_changed_inputs_and_releases_admission(tmp_path, monkeypat
     from rollingpebble.auto_timing.contracts import Options
     from rollingpebble.messages import AppError
     service, layout = service_fixture(tmp_path)
-    request = RunRequest(project_id="p1")
+    request = RunRequest(project_id="p1", options=Options(alignment_backend="whisper", offline=True))
     old, _ = service._record(request)
     service.store.update(old["id"], status="failed")
     if change == "audio":
@@ -481,7 +481,7 @@ def test_retry_rejects_changed_inputs_and_releases_admission(tmp_path, monkeypat
     elif change == "lyrics":
         (layout.projects_root / "p1" / "plain.txt").write_text("Changed lyrics")
     elif change == "options":
-        request.options = Options(language="mul")
+        request.options = Options(alignment_backend="whisper", offline=True, language="mul")
     elif change == "legacy":
         service.store.update(old["id"], lyrics_hash=None)
     elif change == "active":

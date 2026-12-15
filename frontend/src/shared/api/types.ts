@@ -128,6 +128,8 @@ export type UploadRunResponse = {
 };
 
 export type RuntimeSettings = {
+    timing_backend_migration_complete: boolean;
+    timing_connection_onboarding_complete: boolean;
     auto_timing_v2_options?: import("./timingV2.js").TimingOptions;
     auto_roller_profile: "auto";
     auto_fill_lyrics_library_from_project_metadata: boolean;

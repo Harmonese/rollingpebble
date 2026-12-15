@@ -27,7 +27,7 @@ def decode(text: str):
 
 
 def compatible(version: object) -> bool:
-    return isinstance(version, str) and bool(re.fullmatch(r"0\.10\.(?:[3-9]|[1-9][0-9]+)", version))
+    return isinstance(version, str) and bool(re.fullmatch(r"0\.11\.\d+", version))
 
 
 def number(value, *, positive=False):
@@ -58,11 +58,12 @@ def validate_lines(lines, duration=None):
 
 
 class EventStream:
-    def __init__(self, request_id: str, alignment_mode="unordered", input_lines=None, language=None):
+    def __init__(self, request_id: str, alignment_mode="unordered", input_lines=None, language=None, alignment_backend=None):
         self.request_id = request_id
         self.alignment_mode = alignment_mode
         self.input_lines = input_lines
         self.language = language
+        self.alignment_backend = alignment_backend
         self.sequence = 0
         self.revision = 0
         self.started = False
@@ -72,6 +73,8 @@ class EventStream:
         self.rejected_request = None
 
     def validate_snapshot(self, document, duration=None):
+        if self.alignment_backend is not None and document.get("alignment_backend", "whisper") != self.alignment_backend:
+            raise ProtocolError("Alignment backend differs from request")
         if self.language is not None:
             expected_backend = "wav2vec2_phoneme_ctc" if self.language == "mul" else "wav2vec2_ctc"
             if document.get("language") != self.language or document.get("timing_backend") != expected_backend:

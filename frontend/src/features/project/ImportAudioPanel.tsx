@@ -7,12 +7,13 @@ import { appContext, AppContextBits } from "../../shared/appContext.js";
 import { AUDIO_DECODE_WORKER_ERROR, AUDIO_UNSUPPORTED_ERROR, prepareAudioFile } from "../../shared/audioDecode.js";
 
 import { Message, Panel, Tabs } from "../../ui/index.js";
+import { ExternalPlayerControls, useExternalPlayer } from "../audio/ExternalPlayer.js";
 import { NeteaseSearch } from "../shared/NeteaseSearch.js";
 import type { NeteaseSearchRenderProps } from "../shared/NeteaseSearch.js";
 import { useProjectMetadataSeed } from "../shared/useProjectMetadataSeed.js";
 import { useRequestScope } from "../shared/useRequestScope.js";
 
-type AudioSourceKind = "local" | "netease";
+type AudioSourceKind = "local" | "external" | "netease";
 
 function audioImportErrorText(
     error: unknown,
@@ -34,6 +35,7 @@ export const ImportAudioPanel: React.FC<{
     workspaceId: string;
     editorMeta: MetaModel;
 }> = ({ project, onImportAudio, disabled, hasAudio, workspaceId, editorMeta, panelSessionId }) => {
+    const external = useExternalPlayer();
     const currentWorkspace = useRef(workspaceId);
     currentWorkspace.current = workspaceId;
     const operation = useRef(false);
@@ -60,6 +62,7 @@ export const ImportAudioPanel: React.FC<{
         try {
             const prepared = await prepareAudioFile(file);
             if (!valid() || startedIn !== currentWorkspace.current) return;
+            if (external?.active && !await external.returnLocal()) return;
             if (await onImportAudio(prepared.file)) {
                 setMessage("");
             } else setMessage("");
@@ -90,6 +93,7 @@ export const ImportAudioPanel: React.FC<{
                 new File([blob], `${song.name}.mp3`, { type: blob.type || "audio/mpeg" }),
             );
             if (!valid() || startedIn !== currentWorkspace.current) return;
+            if (external?.active && !await external.returnLocal()) return;
             await onImportAudio(prepared.file, {
                 track: song.name,
                 artist: song.artists,
@@ -163,14 +167,37 @@ export const ImportAudioPanel: React.FC<{
     );
 
     return (
-        <Panel title={u.importAudio} className="audio-import-card">
+        <Panel title={u.audioPanel} className="audio-import-card">
             <Tabs
                 ariaLabel="Audio sources"
-                items={[{ value: "local", label: u.localFiles }, { value: "netease", label: u.netease }]}
+                items={[
+                    { value: "local", label: u.localFiles },
+                    ...(external?.available
+                        ? [{ value: "external" as const, label: lang.externalPlayer.source }]
+                        : []),
+                    { value: "netease", label: u.netease },
+                ]}
                 value={source}
                 onChange={setSource}
             />
-            {source === "local" ? renderLocal() : renderNetease()}
+            {source === "external"
+                ? <ExternalPlayerControls lang={lang} disabled={disabled || busy} />
+                : source === "local"
+                ? (
+                    <>
+                        {renderLocal()}
+                        {external?.active && hasAudio && (
+                            <button
+                                type="button"
+                                disabled={disabled || busy || external.busy}
+                                onClick={() => void external.returnLocal()}
+                            >
+                                {lang.externalPlayer.useLocal}
+                            </button>
+                        )}
+                    </>
+                )
+                : renderNetease()}
             <Message message={message} type={messageType} fading={messageFading} messageKey={messageKey} />
         </Panel>
     );

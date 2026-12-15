@@ -55,7 +55,9 @@ def service(tmp_path, monkeypatch):
     layout = StorageLayout.from_data_dir(tmp_path)
     jobs = JobManager(work_root=layout.work_root)
     runtime = RuntimeService(layout=layout, jobs=jobs)
-    runtime.settings.write(runtime.get_settings())
+    preferences = runtime.get_settings()
+    preferences.auto_timing_v2_options.update(alignment_backend="whisper", audio_mode="vocals")
+    runtime.settings.write(preferences)
     file = ModelFile("weight.bin", len(PAYLOAD), hashlib.sha256(PAYLOAD).hexdigest())
     catalog = {kind: ModelSpec(kind, "fixed", "Harmonese/" + kind, "pinned", "official/" + kind, (file,))
                for kind in CATALOG}
@@ -74,6 +76,22 @@ def run(service, action, kinds=None, **kwargs):
 
 def statuses(service):
     return {row["kind"]: row["status"] for row in service.snapshot()["models"]}
+
+
+def test_startup_llm_skips_unused_weights_and_switch_requires_them(service, monkeypatch):
+    models, _ = service
+    preferences = models.runtime.get_settings()
+    preferences.auto_timing_v2_options.update(alignment_backend="llm", audio_mode="mix", language="zh")
+    preferences.model_prepared_kinds = ["ctc-zh"]
+    models.runtime.settings.write(preferences)
+    checked = []
+    monkeypatch.setattr(models, "_verify", lambda kind, *args, **kwargs: checked.append(kind) or True)
+    run(models, "verify", startup=True)
+    assert checked == ["ctc-zh"]
+    assert {row["kind"] for row in models.snapshot()["startup_issues"]} == {"ctc-zh"}
+    preferences.auto_timing_v2_options.update(alignment_backend="whisper", audio_mode="vocals")
+    models.runtime.settings.write(preferences)
+    assert {row["kind"] for row in models.snapshot()["startup_issues"]} == {"ctc-zh", "whisper", "demucs"}
 
 
 def test_settings_fresh_upgrade_skip_and_reset(tmp_path):
@@ -422,7 +440,7 @@ def test_external_inventory_suppresses_duplicate_managed_download(service, tmp_p
     external.mkdir()
     (external / "model.bin").write_bytes(b"external")
     preferences = models.runtime.get_settings()
-    preferences.auto_timing_v2_options = {"whisper_model": str(external), "ctc_model": str(tmp_path / "absent")}
+    preferences.auto_timing_v2_options = {"alignment_backend": "whisper", "audio_mode": "vocals", "whisper_model": str(external), "ctc_model": str(tmp_path / "absent")}
     models.runtime.settings.write(preferences)
     monkeypatch.setattr("rollingpebble.auto_timing.model_service.inspect_external", lambda *args: True)
     run(models, "verify", startup=True)
@@ -510,7 +528,7 @@ def test_verified_external_ctc_suppresses_missing_managed_ctcs(service, tmp_path
     external.mkdir()
     (external / 'model.bin').write_bytes(b'external')
     preferences = models.runtime.get_settings()
-    preferences.auto_timing_v2_options = {'ctc_zh_model': str(external)}
+    preferences.auto_timing_v2_options = {'alignment_backend': 'whisper', 'audio_mode': 'vocals', 'ctc_zh_model': str(external)}
     preferences.model_prepared_kinds = ['whisper', 'ctc', 'ctc-zh', 'ctc-mul', 'demucs']
     models.runtime.settings.write(preferences)
     monkeypatch.setattr('rollingpebble.auto_timing.model_service.inspect_external', lambda *args: True)
@@ -539,3 +557,18 @@ def test_missing_unselected_managed_copy_does_not_request_download(service):
     assert statuses(models)['ctc-mul'] == 'ready'
     (target / 'weight.bin').unlink()
     assert 'ctc-mul' not in {i['kind'] for i in models.snapshot()['startup_issues']}
+
+
+def test_llm_defaults_do_not_prompt_for_or_require_whisper(service):
+    models, _ = service
+    settings = models.runtime.get_settings()
+    settings.model_prepared_kinds = ['whisper', 'ctc', 'demucs']
+    settings.auto_timing_v2_options = {'alignment_backend': 'llm'}
+    models.runtime.settings.write(settings)
+    run(models, 'download', ['ctc'])
+    assert statuses(models)['whisper'] == 'missing'
+    assert 'whisper' not in {i['kind'] for i in models.snapshot()['startup_issues']}
+    models.require({'language': 'en', 'alignment_backend': 'llm'})
+    settings.auto_timing_v2_options = {'alignment_backend': 'whisper'}
+    models.runtime.settings.write(settings)
+    assert 'whisper' in {i['kind'] for i in models.snapshot()['startup_issues']}

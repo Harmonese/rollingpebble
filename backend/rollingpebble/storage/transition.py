@@ -97,6 +97,14 @@ def begin_layout_transition(root: Path):
     rewrite_artifacts(root / "results", Path(transaction["sources"]["results"]), root / "results")
     # Only current preference fields survive. Old locations live in the transaction until commit.
     from rollingpebble.models import RuntimeSettingsModel
+    if settings_path.exists():
+        data.setdefault("timing_backend_migration_complete", False)
+        data.setdefault("timing_connection_onboarding_complete", False)
+        data.setdefault("model_onboarding_complete", True)
+        data.setdefault("auto_timing_v2_options", {}).setdefault("alignment_backend", "whisper")
+        data["auto_timing_v2_options"].setdefault("offline", True)
+    else:
+        data.setdefault("auto_timing_v2_options", RuntimeSettingsModel().auto_timing_v2_options)
     data["auto_roller_profile"] = "auto"
     data.setdefault("auto_timing_v2_options", {}).setdefault(
         "alignment_mode", "unordered" if settings_path.exists() else "ordered")

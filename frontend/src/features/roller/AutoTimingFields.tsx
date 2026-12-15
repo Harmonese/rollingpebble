@@ -10,9 +10,16 @@ export const AutoTimingFields: React.FC<
         settingsMode?: boolean;
         advanced?: React.ReactNode;
         onLanguageChange?: (language: TimingLanguage) => void;
+        onBackendChange?: (backend: "whisper" | "llm") => void;
     }
 > = (
-    { at, settingsMode = false, advanced, onLanguageChange },
+    {
+        at,
+        settingsMode = false,
+        advanced,
+        onLanguageChange,
+        onBackendChange,
+    },
 ) => {
     const { lang } = useContext(appContext);
     const t = lang.timingV2;
@@ -41,9 +48,29 @@ export const AutoTimingFields: React.FC<
             </select>
         </label>
     );
+    const backend = (
+        <label title={t.llmHint}>
+            {t.alignmentBackend}
+            <select
+                value={options.alignment_backend}
+                onChange={e => {
+                    const alignment_backend = e.target.value as "whisper" | "llm";
+                    setOptions({
+                        ...options,
+                        alignment_backend,
+                        offline: alignment_backend !== "llm",
+                    });
+                    onBackendChange?.(alignment_backend);
+                }}
+            >
+                <option value="whisper">Whisper</option>
+                <option value="llm">{t.llmExperimental}</option>
+            </select>
+        </label>
+    );
     const defaults = (
         <>
-            <FormGrid columns={2}>
+            <FormGrid columns={2} className="settings-form-spaced">
                 <label>
                     {t.device}
                     <select
@@ -70,17 +97,19 @@ export const AutoTimingFields: React.FC<
                     />
                 </label>
             </FormGrid>
-            <CheckRow
-                title={t.previews}
-                checked={options.previews}
-                onChange={previews => setOptions({ ...options, previews })}
-            />
+            {options.alignment_backend !== "llm" && (
+                <CheckRow
+                    title={t.previews}
+                    checked={options.previews}
+                    onChange={previews => setOptions({ ...options, previews })}
+                />
+            )}
         </>
     );
     return (
         <>
-            <FormGrid columns={settingsMode ? 2 : 1}>
-                {audio}
+            <FormGrid columns={2}>
+                {backend}
                 {mode}
                 <label title={t.languageHint}>
                     {t.language}
@@ -97,19 +126,29 @@ export const AutoTimingFields: React.FC<
                         ))}
                     </select>
                 </label>
+                {audio}
             </FormGrid>
             {settingsMode && defaults}
             <details>
                 <summary>{t.advanced}</summary>
+                {options.alignment_backend === "llm" && (
+                    <CheckRow
+                        title={t.llmOffline}
+                        checked={options.offline}
+                        onChange={offline => setOptions({ ...options, offline })}
+                    />
+                )}
                 {!settingsMode && defaults}
-                <FormGrid>
-                    <label>
-                        {t.whisperPath}
-                        <input
-                            value={options.whisper_model || ""}
-                            onChange={e => setOptions({ ...options, whisper_model: e.target.value || null })}
-                        />
-                    </label>
+                <FormGrid className="settings-form-spaced">
+                    {options.alignment_backend !== "llm" && (
+                        <label>
+                            {t.whisperPath}
+                            <input
+                                value={options.whisper_model || ""}
+                                onChange={e => setOptions({ ...options, whisper_model: e.target.value || null })}
+                            />
+                        </label>
+                    )}
                     <label>
                         {t.ctcEnglish}
                         <input

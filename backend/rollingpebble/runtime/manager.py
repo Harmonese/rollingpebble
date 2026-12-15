@@ -148,7 +148,7 @@ class RuntimeManager:
             detail = "Auto Timing preparation is incomplete"
         elif not compatible(version):
             status = "unhealthy"
-            detail = "Protocol v2 requires py-roller >=0.10.3,<0.11"
+            detail = "Protocol v2 requires py-roller >=0.11.0,<0.12"
         elif doctor_report is not None and not protocol_status_ok(doctor_report):
             status = "unhealthy"
             detail = "Runtime exists, but the last doctor check reported problems."
@@ -209,7 +209,7 @@ class RuntimeManager:
         info = self.inspect(profile)
         if not info.doctorable:
             raise RuntimeError("Isolated Auto Timing runtime is not ready. Create or repair it before running Runtime Check.")
-        return [str(info.python_path), "-m", "pyroller", "doctor", "--json", "--cache-dir", str(self.engine_data())]
+        return [str(info.python_path), "-m", "pyroller", "doctor", "--no-config", "--alignment-backend", "whisper", "--language", "en", "--audio-mode", "mix", "--json", "--cache-dir", str(self.engine_data())]
 
     def install_command(self, profile: str, *, skip_doctor: bool = False) -> list[str]:
         command = [

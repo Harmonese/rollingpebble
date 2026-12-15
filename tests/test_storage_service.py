@@ -38,10 +38,10 @@ def test_layout_has_only_one_root(tmp_path):
 def test_inventory_and_clear_cache_preserve_owned_data(tmp_path):
     svc = service(tmp_path)
     for name in ("engine/models/weight", "projects/p/audio.mp3", "results/p/r/draft.json",
-                 "runtime/python/bin/python", "cache/pip/item", "engine/ctc/evidence"):
+                 "runtime/python/bin/python", "cache/pip/item", "engine/ctc/evidence", "engine/llm/response.json"):
         write(tmp_path / name)
     usage = svc.usage()
-    assert usage.total_bytes == 24
+    assert usage.total_bytes == 28
     assert sum(row.bytes for row in usage.categories) == usage.total_bytes
     assert {row.id for row in usage.categories} == {"projects", "models", "cache", "results", "components"}
     svc.clear_cache()
@@ -49,6 +49,7 @@ def test_inventory_and_clear_cache_preserve_owned_data(tmp_path):
         assert (tmp_path / name).exists()
     assert not (tmp_path / "cache/pip").exists()
     assert not (tmp_path / "engine/ctc").exists()
+    assert not (tmp_path / "engine/llm").exists()
 
 
 def test_cache_lock_prevents_partial_deletion(tmp_path):

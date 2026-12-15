@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-save-lrc-file"
+description = "Enables the save_lrc_file command without any pre-configured scope."
+commands.allow = ["save_lrc_file"]
+
+[[permission]]
+identifier = "deny-save-lrc-file"
+description = "Denies the save_lrc_file command without any pre-configured scope."
+commands.deny = ["save_lrc_file"]

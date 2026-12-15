@@ -19,7 +19,7 @@ def external_signature(value):
 def inspect_external(manager, kind, path, cancel):
     language = MODEL_LANGUAGES.get(kind, "en")
     kind = "whisper" if kind == "whisper" else "ctc"
-    command = [*manager.command_prefix("auto"), "models", "list", "--json", "--kind", kind,
+    command = [*manager.command_prefix("auto"), "models", "list", "--no-config", "--alignment-backend", "whisper", "--audio-mode", "mix", "--json", "--kind", kind,
                "--cache-dir", str(manager.engine_data()), "--language", language, "--" + kind + "-model", path]
     env = manager.runtime_env(manager.venv_path("auto"))
     env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")

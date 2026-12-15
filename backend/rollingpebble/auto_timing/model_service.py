@@ -5,7 +5,7 @@ import shutil
 import threading
 
 from rollingpebble.auto_timing.model_catalog import CATALOG
-from rollingpebble.auto_timing.languages import MODEL_PATH_KEYS, required_models
+from rollingpebble.auto_timing.languages import MODEL_PATH_KEYS, required_models, startup_models
 from rollingpebble.auto_timing.model_download import (
     ModelCancelled, check_cancel, download_file, download_opener, file_digest,
 )
@@ -119,7 +119,8 @@ class ModelService:
                     repair_needed=status in {"corrupt", "failed"},
                     error=state.get("error"), failure_phase=state.get("failure_phase"),
                     job_id=job.job_id if running and kind in self.operation[1] else None))
-                if (kind in prepared or status != "missing") and not explicit.get(MODEL_PATH_KEYS.get(kind, "")) and status in {"missing", "corrupt", "failed", "unverified"}:
+                required_now = kind in startup_models(explicit) and (kind not in CTC_KINDS or explicit.get("language", "auto") != "auto")
+                if (kind in prepared or required_now or status != "missing") and not explicit.get(MODEL_PATH_KEYS.get(kind, "")) and status in {"missing", "corrupt", "failed", "unverified"}:
                     reason = ("unexpected_loss" if installed else records.get(kind, {}).get("state", "not_installed")) if status == "missing" else state.get("failure_phase", status)
                     action = "download" if status == "missing" else "verify" if status in {"failed", "unverified"} else "repair"
                     if status == "failed" and reason == "downloading":
@@ -148,6 +149,8 @@ class ModelService:
             if has_ctc:
                 issues = [issue for issue in issues if not (
                     issue["origin"] == "managed" and issue["kind"] in CTC_KINDS and issue["status"] == "missing")]
+            needed = startup_models(explicit)
+            issues = [issue for issue in issues if issue["kind"] in needed]
             return {"models": rows, "job": job, "explicit": explicit, "external_models": external_rows,
                     "startup_issues": issues, "onboarding_complete": settings.model_onboarding_complete, "prepared_kinds": settings.model_prepared_kinds}
 
@@ -171,7 +174,7 @@ class ModelService:
             requested = request.kinds or ([request.kind] if request.kind else list(self.catalog))
             kinds = tuple(k for k in self.catalog if k in requested)
             if request.startup:
-                kinds = tuple(k for k in self.catalog
+                kinds = tuple(k for k in startup_models(snapshot["explicit"]) if k in self.catalog
                               if not snapshot["explicit"].get(MODEL_PATH_KEYS.get(k, "")) or self._target(k).exists())
             key = (request.action, kinds, request.startup)
             if snapshot["job"] and snapshot["job"].status in ACTIVE:
@@ -245,6 +248,8 @@ class ModelService:
         phase("checking", kinds, sizes, verify)
         if request.startup:
             for kind in MODEL_PATH_KEYS:
+                if kind not in startup_models(explicit):
+                    continue
                 path = explicit.get(MODEL_PATH_KEYS.get(kind, ""))
                 if path:
                     check_cancel(cancel)

@@ -7,11 +7,15 @@ class Options(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     alignment_mode: Literal["ordered", "unordered"] = "ordered"
     language: Literal["auto", "en", "zh", "zh-en", "mul"] = "auto"
+    alignment_backend: Literal["whisper", "llm"] = "llm"
+    llm_base_url: str = Field(default="", max_length=2048)
+    llm_model: str = Field(default="", max_length=256)
+    llm_timeout: int = Field(default=300, ge=1, le=1800)
     audio_mode: Literal["mix", "vocals"] = "mix"
     ctc_device: Literal["auto", "cpu", "mps"] = "auto"
     cpu_threads: int = Field(default=4, ge=1, le=256)
     previews: bool = True
-    offline: bool = True
+    offline: bool = False
     whisper_model: str | None = None
     ctc_model: str | None = None
     ctc_zh_model: str | None = None

@@ -9,3 +9,25 @@
     box-shadow: 0 -12px 28px rgba(0, 0, 0, 0.08);
     animation: none;
 }
+
+.external-player-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding: 8px 12px;
+}
+
+.external-player-controls input {
+    width: 74px;
+    margin-inline-start: 6px;
+}
+
+.external-player-time .playback-cursor {
+    position: static;
+    font-variant-numeric: tabular-nums;
+}
+
+.external-player-time .playback-cursor::after {
+    content: none;
+}

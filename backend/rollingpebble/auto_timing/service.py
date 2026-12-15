@@ -12,6 +12,7 @@ from pathlib import Path
 
 from rollingpebble.auto_timing.contracts import RunRequest
 from rollingpebble.auto_timing.languages import engine_options, required_models, resolve_language
+from rollingpebble.auto_timing import llm
 from rollingpebble.auto_timing.protocol import EventStream, compatible, plain_inventory
 from rollingpebble.auto_timing.store import ACTIVE, RunStore, now
 from rollingpebble.storage.files import resolve_audio_path
@@ -33,6 +34,8 @@ class AutoTimingService:
         self.store = RunStore(runtime.manager.layout.results_root)
         self._processes = {}
         self._lock = threading.RLock()
+        from rollingpebble.translation import Credentials
+        self.credentials = Credentials("Rolling Pebble Auto Timing")
 
     def _context(self, request):
         manager = self.runtime.manager
@@ -42,11 +45,15 @@ class AutoTimingService:
             raise ValueError("Auto Timing preparation is incomplete")
         options = request.options.model_dump(exclude_none=True)
         # Downloads are exclusively initiated by the host model manager.
-        options["offline"] = True
+        is_llm = options["alignment_backend"] == "llm"
+        options["offline"] = request.options.offline if is_llm else True
         options["cache_dir"] = str(manager.engine_data())
         command = [str(runtime.python_path), "-m", "pyroller"]
         env = manager.runtime_env(runtime.venv_path)
         env.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1")
+        if is_llm:
+            llm.require_capability(command[0], env)
+            llm.configure(options, self.credentials, env)
         return options, command, env
 
     def _input(self, request):
@@ -80,8 +87,11 @@ class AutoTimingService:
         if not check_models:
             return prepared
         self.runtime.models.require(options)
-        args = [*command, "doctor", "--json", "--cache-dir", options["cache_dir"],
+        args = [*command, "doctor", "--no-config", "--alignment-backend", options["alignment_backend"], "--json", "--cache-dir", options["cache_dir"],
                 "--audio-mode", options["audio_mode"], "--language", language]
+        if options.get("alignment_backend") == "llm":
+            args += ["--llm-base-url", options["llm_base_url"],
+                     "--llm-model", options["llm_model"], "--llm-api-key-env", llm.KEY_ENV]
         for key in ("whisper_model", "ctc_model"):
             if options.get(key):
                 args += ["--" + key.replace("_", "-"), options[key]]
@@ -121,6 +131,7 @@ class AutoTimingService:
         record = dict(id=run_id, kind="run", project_id=request.project_id, status="queued",
                       created_at=now(), updated_at=now(), options=request.options.model_dump(),
                       language=checked["language"], requested_language=request.options.language,
+                      engine_source=self.runtime.manager.active_runtime(self.runtime.get_settings()).source,
                       workspace_id=request.workspace_id, lyrics_version=request.lyrics_version,
                       audio_identity=identity, lyrics_hash=hashlib.sha256(text.encode()).hexdigest(),
                       snapshot=None, progress=None, error=None, batch_id=batch_id, applied=[])
@@ -138,6 +149,8 @@ class AutoTimingService:
                            lyrics=str((folder / "lyrics.txt").resolve()), output=str((folder / "output").resolve()),
                            options=options)
             (folder / "request.json").write_text(json.dumps(payload), encoding="utf-8")
+            if options.get("alignment_backend") == "llm":
+                command = llm.launch_command(command, folder)
             record = self.store.update(run_id, command=[*command, "run", "--request", str(folder / "request.json")])
         except Exception as exc:
             snapshot.unlink(missing_ok=True)
@@ -155,7 +168,7 @@ class AutoTimingService:
                 old = self.store.get(retry_of)
                 if (old["kind"] != "run" or old["status"] in ACTIVE
                         or old["project_id"] != request.project_id or not old.get("language")
-                        or old.get("options") != request.options.model_dump()):
+                        or type(request.options).model_validate(old.get("options", {})).model_dump() != request.options.model_dump()):
                     raise AppError("timing.retry_input_changed", "Task inputs changed. Start a new task.")
                 _, text, identity = self._input(request)
                 if (not old.get("audio_identity") or old["audio_identity"] != identity
@@ -187,7 +200,8 @@ class AutoTimingService:
         run_id = record["id"]
         folder = self.store.folder(run_id)
         stream = EventStream(run_id, record["options"].get("alignment_mode", "unordered"),
-                             (folder / "lyrics.txt").read_text(encoding="utf-8").splitlines(), record.get("language", "en"))
+                             (folder / "lyrics.txt").read_text(encoding="utf-8").splitlines(), record.get("language", "en"),
+                             record["options"].get("alignment_backend", "whisper"))
         process = None
         errors = []
         reader = None

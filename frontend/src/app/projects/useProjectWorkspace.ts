@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { convertTimeToTag, LyricsDocumentActionType as ActionType } from "../../domain/lyrics/lyricsDocument.js";
 import type { LyricsTrimOptions } from "../../domain/lyrics/types.js";
+import { automaticMetadataSources, mergeAudioMetadata } from "../../features/audio/audioMetadata.js";
 import type { Language } from "../../languages/index.js";
 import {
     applyLyrics,
@@ -57,14 +58,14 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
     const [transitioning, setTransitioning] = useState(false);
     const transitionLock = useRef(false);
     const cleanOnRender = useRef(false);
-    const lyrics = useLyricsDocument(args);
+    const lyrics = useLyricsDocument({ ...args, provenance });
     const snapshot: WorkspaceSnapshot = {
         lyric_document: lyrics.document,
         plain_lyrics: lyrics.plainLyrics,
         synced_lyrics: lyrics.syncedLyrics,
         metadata: lyrics.editorMeta,
         metadata_sources: lyrics.metadataSources,
-        ...provenance,
+        ...(lyrics.state.documentContext?.provenance || provenance),
     };
     const signature = JSON.stringify({ snapshot, audioRevision });
     const canSave = Boolean(file || project || hasLyricContent(lyrics.plainLyrics));
@@ -125,8 +126,8 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
         return operation;
     }, []);
 
-    const saveNow = async () => {
-        await flushEditor();
+    const saveNow = async (interactive = true) => {
+        await flushEditor(interactive);
         // Editor commits render before capturing the save snapshot.
         await new Promise(resolve => setTimeout(resolve, 0));
         let result = await save();
@@ -140,7 +141,12 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
     };
 
     const mayReplace = async () => {
-        await flushEditor();
+        try {
+            await flushEditor();
+        } catch (error) {
+            if (error instanceof Error && error.name === "EditorCommitCancelled") return false;
+            throw error;
+        }
         if (editorDraftError()) throw new Error(editorDraftError()!);
         await new Promise(resolve => setTimeout(resolve, 0));
         if (inFlight.current) await inFlight.current;
@@ -233,7 +239,7 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
         const timer = window.setTimeout(() => {
             autosaveStart.current = 0;
             if (editorDraftError() || paused.current || transitionLock.current) return;
-            void actions.current.saveNow().catch(() => {});
+            void actions.current.saveNow(false).catch(() => {});
         }, delay);
         return () => window.clearTimeout(timer);
     }, [ready, project, signature, dirty, saving, transitioning, saveError, draftRevision, exiting]);
@@ -250,7 +256,9 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
                 !latest.current.project && !latest.current.file && !latest.current.snapshot.plain_lyrics.trim()
                 && !readEditorRecovery()
             ) return;
-            void actions.current.saveNow().catch(() => setSaveError(true));
+            void actions.current.saveNow().catch(error => {
+                if (!(error instanceof Error && error.name === "EditorCommitCancelled")) setSaveError(true);
+            });
         };
         window.addEventListener("keydown", key, true);
         return () => window.removeEventListener("keydown", key, true);
@@ -365,6 +373,33 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
         }
     };
 
+    const updateAudioMetadata = (
+        metadata: MetaModel,
+        sources = latest.current.snapshot.metadata_sources || {},
+        audioOwnedOnly = false,
+    ) => {
+        const merged = mergeAudioMetadata(
+            latest.current.snapshot.metadata,
+            sources,
+            metadata,
+            audioOwnedOnly,
+        );
+        lyrics.updateSources(merged.sources);
+        for (const [key, tag] of [["track", "ti"], ["artist", "ar"], ["album", "al"]] as const) {
+            lyrics.rawDispatch({ type: ActionType.info, payload: { name: tag, value: merged.metadata[key] } });
+        }
+        lyrics.rawDispatch({
+            type: ActionType.info,
+            payload: { name: "length", value: convertTimeToTag(metadata.duration, 0, false) },
+        });
+    };
+
+    const restoreAutomaticMetadata = (metadata?: MetaModel) => {
+        const sources = automaticMetadataSources(latest.current.snapshot.metadata_sources || {});
+        if (metadata) updateAudioMetadata(metadata, sources);
+        else lyrics.updateSources(sources);
+    };
+
     const importAudio = async (audio: File, suppliedMetadata?: MetaModel) => {
         if (transitionLock.current || latest.current.workspaceId !== workspaceId) return false;
         transitionLock.current = true;
@@ -391,14 +426,13 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
 
             setAudioRevision(crypto.randomUUID());
             setWorkspaceId(crypto.randomUUID());
-            const current = latest.current.snapshot.metadata;
-            const sources = { ...latest.current.snapshot.metadata_sources };
-            const replacement = { ...meta };
-            for (const key of ["track", "artist", "album"] as const) {
-                if (sources[key] && sources[key] !== "audio") replacement[key] = current[key];
-                else sources[key] = "audio";
-            }
-            lyrics.updateSources(sources);
+            const merged = mergeAudioMetadata(
+                latest.current.snapshot.metadata,
+                latest.current.snapshot.metadata_sources || {},
+                meta,
+            );
+            const replacement = merged.metadata;
+            lyrics.updateSources(merged.sources);
             for (
                 const [name, value] of Object.entries({
                     ti: replacement.track,
@@ -449,18 +483,18 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
     };
 
     const importLyrics = async (text: string, origin = { source: "local file", lrclib_id: null as number | null }) => {
-        if (latest.current.workspaceId !== workspaceId) return;
-        if (!await lyrics.importText(text, true) || latest.current.workspaceId !== workspaceId) return;
-        if (latest.current.file || latest.current.project?.audio_name) {
-            lyrics.rawDispatch({
-                type: ActionType.info,
-                payload: {
-                    name: "length",
-                    value: convertTimeToTag(latest.current.snapshot.metadata.duration, 0, false),
-                },
-            });
-        }
+        if (latest.current.workspaceId !== workspaceId) return false;
+        if (
+            !await lyrics.importText(text, true, false, "lyrics", {
+                provenance: origin,
+                info: latest.current.file || latest.current.project?.audio_name
+                    ? { length: convertTimeToTag(latest.current.snapshot.metadata.duration, 0, false) }
+                    : undefined,
+            })
+            || latest.current.workspaceId !== workspaceId
+        ) return false;
         setProvenance(origin);
+        return true;
     };
 
     const applyJobResult = (id: string, startedSignature: string, next: ProjectModel): boolean => {
@@ -547,7 +581,7 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
         project,
         file,
         audioPending: Boolean(file && file !== savedFile.current),
-        source: provenance.source,
+        source: (lyrics.state.documentContext?.provenance || provenance).source,
         lyrics,
         workspaceId,
         panelSessionId: draftId.current,
@@ -559,6 +593,8 @@ export function useProjectWorkspace(args: { trimOptions: LyricsTrimOptions; pref
         save: saveNow,
         mayReplace,
         importAudio,
+        updateAudioMetadata,
+        restoreAutomaticMetadata,
         openProject,
         newProject,
         importLyrics,

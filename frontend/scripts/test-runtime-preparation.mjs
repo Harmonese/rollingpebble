@@ -126,7 +126,8 @@ new Function("require", "exports", panelCode)(name => {
             },
         };
     }
-    if (name.includes("request")) return { BackendApiError, backendMessageText: String };
+    if (name.includes("request")) return { BackendApiError, backendMessageText: String, request: async () => ({ kinds: [] }) };
+    if (name.includes("api/models")) return { getModels: async () => ({ models: [] }) };
     if (name.includes("ConfirmDialog")) return { useConfirmDialog: () => async () => "confirm" };
     if (name.includes("ui/index")) return { Button: "Button", Panel: "Panel", StatusPill: "StatusPill", Tabs: "Tabs" };
     return {};

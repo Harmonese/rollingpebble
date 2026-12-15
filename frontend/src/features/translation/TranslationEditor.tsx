@@ -84,6 +84,8 @@ export function TranslationEditor({ state, dispatch, controller: c, metadata = t
             flushSync(() => live.current.dispatch({ type: Action.editPair, payload: { lines, target } }));
         },
         select: (index: number) => live.current.dispatch({ type: Action.select, payload: () => index }),
+        undoDocument: (redo: boolean) =>
+            live.current.dispatch({ type: redo ? Action.redoDocument : Action.undoDocument, payload: undefined }),
         error: setEditError,
         draft: (texts: string[] | null) => setEditorRecovery(texts ? { mode: "paired", texts } : null),
     });

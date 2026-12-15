@@ -82,6 +82,24 @@
         "gist": "Github Gist",
         "preferences": "preferencje"
     },
+    "externalPlayer": {
+        "connect": "Connect",
+        "disconnect": "Rozłącz",
+        "netease": "NetEase Cloud Music",
+        "playing": "Odtwarzanie",
+        "paused": "Wstrzymano",
+        "waiting": "Oczekiwanie na wiarygodną pozycję odtwarzania powiązanego utworu",
+        "offset": "Przesunięcie znaczników (ms)",
+        "follow": "Przełącz na nowy utwór",
+        "confirm": "Używać utworu „{title}” do nowych znaczników? Istniejący tekst i znaczniki nie zmienią się.",
+        "useLocal": "Use local audio",
+        "controlFailed": "Playback control failed. Try again.",
+        "rateUnsupported": "This player does not support changing playback speed.",
+        "source": "Odtwarzacz systemowy",
+        "syncRate": "Sync speed",
+        "syncRateHint": "Match NetEase's speed. Calibrates Rolling Pebble's clock only.",
+        "systemRate": "System reported"
+    },
     "audio": {
         "loadAudio": "załaduj plik audio",
         "play": "odtwórz",
@@ -509,6 +527,9 @@
         "mixed": "Mixed",
         "upload": "Upload",
         "downloadLRC": "Download LRC",
+        "lrcSaved": "LRC saved.",
+        "lrcDownloadStarted": "LRC download started. The location follows your browser settings.",
+        "lrcSaveFailed": "Could not save LRC. Please try again.",
         "selectAllCopy": "Select all and copy",
         "copiedToClipboard": "Skopiowano do schowka.",
         "copyFailed": "Kopiowanie nie powiodło się.",
@@ -619,7 +640,11 @@
         "markCurrentLine": "Mark current line",
         "insertMarkedLine": "Insert marked lyrics",
         "clearLyricMark": "Clear mark",
-        "undoMarkedLine": "Cofnij wstawienie / usunięcie wiersza"
+        "undoMarkedLine": "Cofnij edycję tekstu / tłumaczenia",
+        "audioPanel": "Audio",
+        "lyricsPanel": "Lyrics",
+        "restoreAutoMetadata": "Restore Auto",
+        "restoreAutoMetadataHint": "Allow automatic metadata updates from the current source or next import."
     },
     "about": {
         "hotkeySeekSelected": "Przejdź do czasu wybranego wiersza",
@@ -685,6 +710,9 @@
         "unhealthy": "unhealthy"
     },
     "backendMessages": {
+        "timing.llm_config": "Configure the Auto Timing LLM connection in Settings.",
+        "timing.llm_key": "Configure a valid API key for this Auto Timing service.",
+        "timing.llm_unsupported": "Prepare the bundled py-roller 0.11 environment in Settings.",
         "timing.retry_input_changed": "Task inputs changed. Start a new task.",
         "translation.url": "Invalid API or proxy address.",
         "translation.https": "Use HTTPS for remote services.",
@@ -825,6 +853,14 @@
         "runtime.multilingual_failed": "Multilingual pronunciation components are unavailable. Repair in Settings."
     },
     "timingV2": {
+        "alignmentBackend": "Alignment backend",
+        "llmConnection": "LLM Connection",
+        "llmExperimental": "LLM · Experimental",
+        "llm": "LLM matching",
+        "alignment": "Refining timing",
+        "llmHint": "LLM sends lyrics and compressed CTC evidence to your configured service. Audio stays local; only a final review is available.",
+        "llmTimeout": "API timeout (seconds)",
+        "llmOffline": "Use cached LLM responses only",
         "alignmentMode": "Alignment Mode",
         "ordered": "Ordered",
         "unordered": "Unordered",
@@ -918,7 +954,10 @@
         "removeBatch": "Delete all results, drafts and logs in this batch? Projects and applied lyrics will be kept.",
         "submitting": "Submitting task…",
         "batchProgress": "Batch progress: {done} / {total} finished",
-        "selectionChanged": "Project selection changed. Review your selection and start again."
+        "selectionChanged": "Project selection changed. Review your selection and start again.",
+        "backendMigration": "Switch the default Auto Timing backend to LLM? Keep your current mode, language and audio source.",
+        "keepBackend": "Keep current backend",
+        "switchLLM": "Switch to LLM"
     },
     "storageV3": {
         "location": "Location",

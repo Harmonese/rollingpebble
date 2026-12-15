@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import ts from 'typescript';
+const code=ts.transpileModule(await readFile(new URL('../src/features/audio/AudioPlayer.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const audio={external:true,ready:true,displayTime:44,currentTime:44,duration:120,paused:false,playbackRate:1,rateEnabled:false,sourceKey:'song'};
+const jsx=(type,props)=>({type,props});const exports={};
+new Function('require','exports',code)(name=>{
+ if(name==='react')return {useContext:()=>({prefState:{showWaveform:false}}),useEffect(){},useReducer:()=>[0,()=>{}]};
+ if(name==='react/jsx-runtime')return{jsx,jsxs:jsx};
+ if(name.includes('usePlayback'))return{usePlayback:()=>audio};
+ if(name.includes('lyricsDocument'))return{convertTimeToTag:n=>`${String(Math.floor(n/60)).padStart(2,'0')}:${String(Math.floor(n%60)).padStart(2,'0')}`};
+ if(name.includes('playbackRate'))return{PLAYBACK_LOG_LIMIT:1,playbackRateToLog:()=>0};
+ return {};
+},exports);
+const clock=()=>exports.AudioPlayer({lang:{audio:{}}}).props.children.find(node=>node.type==='time').props;
+const before=clock();audio.ready=false;audio.currentTime=0;const pending=clock();
+assert.deepEqual(pending.children,before.children,'Waiting for seek acknowledgement must not replace digits with a dash');
+assert.deepEqual(pending.style,before.style,'The time column must reserve the same width while seeking');
+assert.equal(pending.style.minWidth,'13ch');
+console.log('Player clock: stable numeric text and reserved time-column width throughout pending transport commands.');

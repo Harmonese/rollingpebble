@@ -40,19 +40,18 @@ export const TimingProgress: React.FC<{ run: TimingRun; lang: Language; clock: n
             title={stage}
             active={active}
             fraction={fraction}
-            summary={
-                <>
-                    {run.language && <span title={t.languageHint}>{lang.autoTimingLanguages[run.language]}</span>}
-                    {active && progress && <span>{t[run.status]}</span>}
-                </>
-            }
+            summary={active && progress ? <span>{t[run.status]}</span> : undefined}
             meta={
                 <>
-                    <span>
-                        {processed !== undefined
-                            ? `${Math.round(processed)}${duration ? ` / ${Math.round(duration)}` : ""}s`
-                            : ""}
+                    <span title={t.languageHint}>
+                        {[
+                            run.language && lang.autoTimingLanguages[run.language],
+                            run.options.alignment_backend === "llm" ? t.llm : "Whisper",
+                        ].filter(Boolean).join(" · ")}
                     </span>
+                    {processed !== undefined && (
+                        <span>{Math.round(processed)}{duration ? ` / ${Math.round(duration)}` : ""}s</span>
+                    )}
                     <em>{lang.settings.runtime.elapsed} · {elapsed}s</em>
                 </>
             }

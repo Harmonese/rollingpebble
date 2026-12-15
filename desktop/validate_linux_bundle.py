@@ -220,7 +220,7 @@ def validate(args):
                                 and runtime["startup_preparation"]
                                 and runtime["available"]
                             ), report
-                            assert runtime["version"] == "0.10.3", report
+                            assert runtime["version"] == "0.11.0", report
                             assert str(root / "data") in runtime["runtime_python"], report
                             html = get("/").decode()
                             asset = re.search(r'<script type="module"[^>]*src="([^"]+)"', html)

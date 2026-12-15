@@ -1,6 +1,8 @@
 import SSK from "#const/session_key.json" with { type: "json" };
 import { useCallback, useContext, useEffect, useReducer, useRef } from "react";
 import { AudioPlayer } from "../features/audio/AudioPlayer.js";
+import { useExternalPlayer } from "../features/audio/ExternalPlayer.js";
+import { usePlayback } from "../features/audio/usePlayback.js";
 import { useAudio } from "../hooks/useAudio.js";
 import { useKeyBindings } from "../hooks/useKeyBindings.js";
 import { appContext, AppContextBits } from "../shared/appContext.js";
@@ -12,13 +14,15 @@ import { stepPlaybackRate } from "../shared/playbackRate.js";
 import { removeSessionText, writeSessionText } from "../storage/browserStorage.js";
 import { toastPubSub } from "../ui/Toast.js";
 import { InputAction } from "../utils/input-action.js";
-import { isKeyboardElement } from "../utils/is-keyboard-element.js";
 import { getMatchedAction } from "../utils/keybindings.js";
+import { blocksSynchronizerKeys } from "../utils/lyricMarkKeys.js";
 
 export const Footer: React.FC = () => {
     const { prefState, lang } = useContext(appContext, AppContextBits.lang | AppContextBits.builtInAudio);
     const keyBindings = useKeyBindings();
     const audio = useAudio();
+    const playback = usePlayback();
+    const externalActive = Boolean(useExternalPlayer()?.active);
     const audioElRef = useContext(audioElementContext)!;
 
     const [audioSrc, setAudioSrc] = useReducer(
@@ -35,11 +39,11 @@ export const Footer: React.FC = () => {
 
     useEffect(() => {
         function onKeydown(ev: KeyboardEvent) {
-            if (isKeyboardElement(ev.target)) {
+            if (blocksSynchronizerKeys(ev.target)) {
                 return;
             }
 
-            if (!audio.src) {
+            if (!playback.ready || ev.repeat) {
                 return;
             }
 
@@ -48,38 +52,38 @@ export const Footer: React.FC = () => {
             switch (action) {
                 case InputAction.SeekBackward:
                     ev.preventDefault();
-                    audio.step(ev, -5);
+                    playback.step(ev, -5);
                     break;
                 case InputAction.SeekForward:
                     ev.preventDefault();
-                    audio.step(ev, 5);
+                    playback.step(ev, 5);
                     break;
                 case InputAction.ResetRate:
                     ev.preventDefault();
-                    audio.playbackRate = 1;
+                    if (playback.rateEnabled) playback.playbackRate = 1;
                     break;
                 case InputAction.IncreaseRate: {
                     ev.preventDefault();
-                    const rate = audio.playbackRate;
-                    audio.playbackRate = stepPlaybackRate(rate, 1);
+                    const rate = playback.playbackRate;
+                    if (playback.rateEnabled) playback.playbackRate = stepPlaybackRate(rate, 1);
                     break;
                 }
                 case InputAction.DecreaseRate: {
                     ev.preventDefault();
-                    const rate = audio.playbackRate;
-                    audio.playbackRate = stepPlaybackRate(rate, -1);
+                    const rate = playback.playbackRate;
+                    if (playback.rateEnabled) playback.playbackRate = stepPlaybackRate(rate, -1);
                     break;
                 }
                 case InputAction.TogglePlay:
                     ev.preventDefault();
-                    audio.toggle();
+                    playback.toggle();
                     break;
             }
         }
         document.addEventListener("keydown", onKeydown);
 
         return () => document.removeEventListener("keydown", onKeydown);
-    }, [keyBindings, audio]);
+    }, [keyBindings, audio, externalActive, playback]);
 
     useEffect(() => {
         const onProjectAudio = (ev: Event) => {
@@ -139,12 +143,16 @@ export const Footer: React.FC = () => {
     }, [audio]);
 
     const onAudioPlay = useCallback(() => {
+        if (externalActive) {
+            audio.current?.pause();
+            return;
+        }
         rafId.current = requestAnimationFrame(syncCurrentTime);
         audioStatePubSub.pub({
             type: AudioActionType.pause,
             payload: false,
         });
-    }, [syncCurrentTime]);
+    }, [audio, externalActive, syncCurrentTime]);
 
     const onAudioPause = useCallback(() => {
         cancelAnimationFrame(rafId.current);
@@ -201,8 +209,8 @@ export const Footer: React.FC = () => {
             <audio
                 ref={audioElRef}
                 src={audioSrc || undefined}
-                controls={prefState.builtInAudio}
-                hidden={!prefState.builtInAudio}
+                controls={!externalActive && prefState.builtInAudio}
+                hidden={externalActive || !prefState.builtInAudio}
                 preload="metadata"
                 onLoadedMetadata={onAudioLoadedMetadata}
                 onPlay={onAudioPlay}
@@ -212,7 +220,7 @@ export const Footer: React.FC = () => {
                 onRateChange={onAudioRateChange}
                 onError={onAudioError}
             />
-            {prefState.builtInAudio || <AudioPlayer lang={lang} />}
+            {(externalActive || !prefState.builtInAudio) && <AudioPlayer lang={lang} />}
         </footer>
     );
 };

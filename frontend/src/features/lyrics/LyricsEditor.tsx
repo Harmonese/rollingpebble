@@ -12,15 +12,19 @@ import { lrcFileName } from "../../domain/lyrics/lyricsFileName.js";
 import { reconcileLines } from "../../domain/lyrics/translationDocument.js";
 import { appContext } from "../../shared/appContext.js";
 import {
+    afterEditorCommit,
+    EditorCommitCancelled,
     editorDraftError,
     readEditorRecovery,
     registerEditorCommit,
     setEditorRecovery,
 } from "../../shared/editorDraft.js";
 import { readSessionText, writeSessionText } from "../../storage/browserStorage.js";
+import { Button } from "../../ui/Button.js";
 import { useConfirmDialog } from "../../ui/ConfirmDialog.js";
 import { CopySVG, DownloadSVG, OpenFileSVG, TranslationSVG, UtilitySVG } from "../../ui/icons.js";
 import { toastPubSub } from "../../ui/Toast.js";
+import { downloadText } from "../../utils/textDownload.js";
 import { TranslationEditor } from "../translation/TranslationEditor.js";
 import type { TranslationController } from "../translation/useTranslation.js";
 
@@ -43,11 +47,19 @@ const useDefaultValue: UseDefaultValue = (defaultValue, ref) => {
 
     const $ref = or(ref, useRef<HTMLInputLikeElement>(null));
 
+    const previous = useRef(defaultValue);
     useEffect(() => {
-        if ($ref.current) {
-            // Background saves must not reformat the focused input or move its caret.
-            if (document.activeElement === $ref.current) return;
-            $ref.current.value = defaultValue;
+        const element = $ref.current;
+        const before = previous.current;
+        previous.current = defaultValue;
+        if (!element || element.value === defaultValue) return;
+        const focused = document.activeElement === element;
+        // Preserve real uncommitted edits, not merely focus retained by a background window.
+        if (focused && element.value !== before && element.value !== defaultValue) return;
+        const start = element.selectionStart, end = element.selectionEnd;
+        element.value = defaultValue;
+        if (focused && start !== null && end !== null) {
+            element.setSelectionRange(Math.min(start, defaultValue.length), Math.min(end, defaultValue.length));
         }
     }, [defaultValue, $ref]);
     return { ref: $ref, defaultValue };
@@ -60,7 +72,20 @@ export const LyricsEditor: React.FC<{
     onOpenUtils?: () => void;
     readOnly?: boolean;
     translation?: TranslationController;
-}> = ({ lrcState, lrcDispatch, includeMetadataTags = true, onOpenUtils, readOnly = false, translation }) => {
+    metadataProtected?: boolean;
+    onRestoreMetadata?: () => Promise<void>;
+}> = (
+    {
+        lrcState,
+        lrcDispatch,
+        includeMetadataTags = true,
+        onOpenUtils,
+        readOnly = false,
+        translation,
+        metadataProtected,
+        onRestoreMetadata,
+    },
+) => {
     const [bilingual, setBilingual] = useState(() => Boolean(translation && readEditorRecovery()?.mode === "paired"));
     const confirm = useConfirmDialog();
     const { prefState, trimOptions, lang } = useContext(appContext);
@@ -69,6 +94,13 @@ export const LyricsEditor: React.FC<{
     locked.current = readOnly;
     const latestState = useRef(lrcState);
     latestState.current = lrcState;
+    const mounted = useRef(true);
+    useEffect(() => {
+        mounted.current = true;
+        return () => {
+            mounted.current = false;
+        };
+    }, []);
 
     const metadataHeader = useCallback((): string => {
         return Array.from(lrcState.info.entries())
@@ -77,22 +109,22 @@ export const LyricsEditor: React.FC<{
     }, [lrcState.info]);
 
     const parse = useCallback(
-        async (ev: React.FocusEvent<HTMLTextAreaElement>) => {
+        async (ev: React.FocusEvent<HTMLTextAreaElement>, interactive = true) => {
             if (locked.current) return;
-            const element = ev.target;
             const body = ev.target.value;
             const text = includeMetadataTags ? body : [metadataHeader(), body].filter(Boolean).join("\n");
             const lost = reconcileLines(lrcState.lyric, parser(text, trimOptions).lyric).lost;
+            if (lost && !interactive) throw new EditorCommitCancelled();
             if (
                 lost
                 && await confirm({ message: lang.translation.clearAffected.replace("{count}", String(lost)) })
                     !== "confirm"
             ) {
-                element.value = lyricsDocumentSyncedText(lrcState, prefState, includeMetadataTags);
-                if (translation) setEditorRecovery(null);
-                return;
+                throw new EditorCommitCancelled();
             }
-            if (locked.current || latestState.current.lyric !== lrcState.lyric) return;
+            if (!mounted.current || locked.current || latestState.current.lyric !== lrcState.lyric) {
+                throw new EditorCommitCancelled();
+            }
             flushSync(() =>
                 lrcDispatch({
                     type: LrcActionType.parse,
@@ -101,7 +133,7 @@ export const LyricsEditor: React.FC<{
                         options: trimOptions,
                         preserveMarks: true,
                         preserveTranslation: true,
-                        undoable: lost > 0,
+                        undoable: true,
                     },
                 })
             );
@@ -136,10 +168,10 @@ export const LyricsEditor: React.FC<{
     });
 
     const textarea = useRef<HTMLInputLikeElement>(null);
-    const [href, setHref] = useState<string | undefined>(undefined);
     const exportText = () => {
         return textarea.current?.value ?? text;
     };
+    const downloadName = useMemo(() => lrcFileName(lrcState.info), [lrcState.info]);
 
     useEffect(() => {
         const onBeforeUnload = () => {
@@ -151,18 +183,8 @@ export const LyricsEditor: React.FC<{
 
     const onDownloadClick = useCallback(() => {
         if (editorDraftError()) return;
-        setHref((url) => {
-            if (url) {
-                URL.revokeObjectURL(url);
-            }
-
-            return URL.createObjectURL(
-                new Blob([exportText()], {
-                    type: "text/plain;charset=UTF-8",
-                }),
-            );
-        });
-    }, [text]);
+        void downloadText(exportText(), downloadName, u);
+    }, [text, downloadName, u]);
 
     const [importing, setImporting] = useState(false);
 
@@ -173,10 +195,11 @@ export const LyricsEditor: React.FC<{
             }
 
             setImporting(true);
+            const before = latestState.current.lyric;
             const fileReader = new FileReader();
-            fileReader.addEventListener("load", () => {
-                if (!locked.current) {
-                    lrcDispatch({
+            fileReader.addEventListener("load", async () => {
+                if (mounted.current && !locked.current && latestState.current.lyric === before) {
+                    await lrcDispatch({
                         type: LrcActionType.parse,
                         payload: {
                             text: fileReader.result as string,
@@ -210,7 +233,6 @@ export const LyricsEditor: React.FC<{
         });
     }, [u.copiedToClipboard, u.copyFailed, text]);
 
-    const downloadName = useMemo(() => lrcFileName(lrcState.info), [lrcState.info]);
     const textareaValue = useDefaultValue(text, textarea);
     const parseRef = useRef(parse);
     parseRef.current = parse;
@@ -218,10 +240,10 @@ export const LyricsEditor: React.FC<{
         if (!translation || bilingual || readOnly) return;
         const recovered = readEditorRecovery();
         if (recovered?.mode === "text" && textarea.current) textarea.current.value = recovered.texts[0];
-        return registerEditorCommit(async () => {
+        return registerEditorCommit(async (interactive) => {
             const input = textarea.current as HTMLTextAreaElement | null;
             if (input && readEditorRecovery()?.mode === "text") {
-                await parseRef.current({ target: input } as React.FocusEvent<HTMLTextAreaElement>);
+                await parseRef.current({ target: input } as React.FocusEvent<HTMLTextAreaElement>, interactive);
                 if (readEditorRecovery()?.mode === "text") throw new Error(lang.ui.unsavedChanges);
             }
         });
@@ -272,6 +294,19 @@ export const LyricsEditor: React.FC<{
                 </section>
 
                 <section className="editor-tools">
+                    {!readOnly && metadataProtected && onRestoreMetadata && (
+                        <Button
+                            title={u.restoreAutoMetadataHint}
+                            onClick={() =>
+                                void onRestoreMetadata().catch(error =>
+                                    error instanceof EditorCommitCancelled
+                                        ? undefined
+                                        : toastPubSub.pub({ type: "error", text: String(error) })
+                                )}
+                        >
+                            {u.restoreAutoMetadata}
+                        </Button>
+                    )}
                     {translation && (
                         <button
                             type="button"
@@ -279,9 +314,7 @@ export const LyricsEditor: React.FC<{
                             title={lang.translation.title}
                             aria-label={lang.translation.title}
                             aria-pressed={bilingual}
-                            onClick={() => {
-                                if (!editorDraftError()) setBilingual(value => !value);
-                            }}
+                            onClick={() => void afterEditorCommit(() => setBilingual(value => !value))}
                         >
                             <TranslationSVG />
                         </button>
@@ -302,22 +335,21 @@ export const LyricsEditor: React.FC<{
                     <button className="editor-tools-item ripple" title={u.selectAllCopy} onClick={onCopyClick}>
                         <CopySVG />
                     </button>
-                    <a
+                    <button
+                        type="button"
                         className="editor-tools-item ripple"
                         title={u.downloadLRC}
-                        href={href}
                         onClick={onDownloadClick}
-                        download={downloadName}
                     >
                         <DownloadSVG />
-                    </a>
+                    </button>
                     {onOpenUtils && !readOnly && (
                         <button
                             className="editor-tools-item ripple"
                             title={u.lrcUtilities}
                             type="button"
                             onClick={() => {
-                                if (!editorDraftError()) onOpenUtils();
+                                void afterEditorCommit(onOpenUtils);
                             }}
                         >
                             <UtilitySVG />
@@ -326,15 +358,6 @@ export const LyricsEditor: React.FC<{
                 </section>
             </div>
 
-            {lrcState.parseUndo && !bilingual && (
-                <button
-                    className="ui-button"
-                    type="button"
-                    onClick={() => lrcDispatch({ type: LrcActionType.undoParse, payload: undefined })}
-                >
-                    {lang.translation.undo}
-                </button>
-            )}
             {bilingual && translation
                 ? (
                     <TranslationEditor
@@ -349,9 +372,32 @@ export const LyricsEditor: React.FC<{
                         className="app-textarea"
                         aria-label={u.lrcInputHere}
                         readOnly={readOnly}
-                        onBlur={parse}
+                        onBlur={translation ? undefined : event => void parse(event)}
+                        onKeyDown={event => {
+                            if (
+                                readOnly || !(event.ctrlKey || event.metaKey) || event.altKey
+                                || event.code !== "KeyZ"
+                            ) return;
+                            // Uncommitted text uses the browser's local input history.
+                            if (readEditorRecovery()?.mode === "text" || event.currentTarget.value !== text) return;
+                            event.preventDefault();
+                            if (!event.repeat) {
+                                lrcDispatch({
+                                    type: event.shiftKey
+                                        ? LrcActionType.redoDocument
+                                        : LrcActionType.undoDocument,
+                                    payload: undefined,
+                                });
+                            }
+                        }}
                         onChange={event => {
-                            if (translation) setEditorRecovery({ mode: "text", texts: [event.target.value] });
+                            if (translation) {
+                                setEditorRecovery(
+                                    event.target.value === text
+                                        ? null
+                                        : { mode: "text", texts: [event.target.value] },
+                                );
+                            }
                         }}
                         {...disableCheck}
                         {...textareaValue}

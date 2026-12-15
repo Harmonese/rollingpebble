@@ -6,6 +6,51 @@ The format loosely follows [Keep a Changelog](https://keepachangelog.com/en/1.1.
 
 ## [Unreleased]
 
+### Added
+
+- Released py-roller 0.11.0 LLM alignment: separate OpenAI-compatible connection, address-bound credentials, backend-aware model admission, frozen configuration and validated backend identity. Added offline local-source wheel/resource preparation and mock transport tests; New installations default to LLM + ordered; upgrades offer a one-time backend choice.
+
+- Audio source integration for macOS external players alongside Local Files and NetEase, with shared transport controls, guarded native play/pause/seek/speed commands and existing playback shortcuts.
+
+### Changed
+
+- Prepare only selected CTC models by default, verify startup models by backend/source/language, and check unused models before use. Share the optional cancellable LLM connection test between onboarding and Settings; retain separate credentials and manual-editing access when setup is deferred.
+
+- Refresh the bundled py-roller engine to its recovery-first `line-recall-v2` pipeline: retain coarse onsets when CTC refinement fails and keep context-only guesses out of final lyrics. Installed-engine mock tests cover both alignment modes and offline replay.
+
+- Confirmed lyric edits now continue the requested navigation without a second click or a permanent undo banner. Session document undo/redo covers lyric replacement, translation results, timing and row edits, including metadata ownership and lyric provenance.
+- Added a session-only NetEase synchronization speed setting for clients that do not report their internal playback rate. It calibrates Rolling Pebble's timeline without sending speed commands to NetEase.
+
+- Renamed the audio source to System Player. Fractional speed commands use a parameterized MediaRemote extension with execution-reply checks; integer speeds retain the upstream native route. NetEase speed controls remain disabled.
+
+- Unified metadata ownership: audio, external-player and lyric imports update automatic fields; only manual edits and manually cleared values are protected. Added Restore Auto to release manual protection and use current-source metadata, preserving the choice across saves and reopen.
+
+- Follow valid external player changes automatically as well as track changes. Initial external connection and subsequent following no longer issue pause/play commands; returning to local audio still pauses the external source.
+
+- Renamed the import sidebar panels Audio and Lyrics. External sources update automatic metadata while preserving manual fields and local backup audio; Auto Timing starts and Review editing are blocked while an external source is active.
+
+### Fixed
+
+- Removed the redundant main-panel LLM connection shortcut; connection setup remains in Settings. Auto Timing progress keeps stage/status separate from secondary language/backend details, wraps without squeezing short labels vertically, and reuses existing spacing between Advanced form groups.
+
+- Keep the Auto Timing LLM connection form visible in Settings independently of the saved default backend, and persist main-panel backend choices.
+
+- Fixed a startup render loop after Restore or Discard Changes: unchanged synchronizer metadata now reuses the existing document context and state. Added real React recovery integration coverage for empty, saved, restored, discarded and missing-project workspaces.
+
+- Request complete NetEase lyrics instead of claiming lyric version 1 is already cached, fixing false “No lyrics found” responses for version-1 songs.
+
+- Kept numeric playback time and the time-column width stable while waiting for external seeks. Same-player song changes now automatically follow and update automatic Project metadata without pausing the new song; switching players still requires confirmation.
+
+- Refresh untouched focused metadata fields when external tracks change, while preserving real uncommitted editor input and caret position.
+
+- Reworked external slider pointer gestures independently of native range dragging and retained the requested position until transport confirmation, preventing rebound through stale positions. External metadata refresh includes explicit title, artist, album and duration; the connection action is now Connect.
+
+- External timeline and speed sliders now preview locally and send only the final value on release, avoiding interrupted drags and dropped final seek targets. NetEase external playback disables speed changes in the UI and native command handler.
+
+- Preserved millisecond precision when LRC Utilities shifts or linearly transforms timestamps, instead of truncating results to centiseconds.
+- Made LRC Utilities process structured metadata even when metadata tags are hidden in the editor, so removed tags stay removed and other transformations do not discard hidden metadata.
+- Fixed LRC export in the editor, synchronizer and timing preview: desktop saves now open a native Save dialog and report success or failure; cancelling leaves files unchanged. Browser exports report that a download was started.
+
 ## [0.9.2] - 2026-11-01
 
 ### Changed

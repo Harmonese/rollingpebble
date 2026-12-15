@@ -57,8 +57,9 @@ class RunStore:
         def matches():
             result = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "command="],
                                     capture_output=True, text=True, timeout=5)
-            return result.returncode == 0 and result.stdout.strip().endswith(
-                f" -m pyroller run --request {folder / 'request.json'}")
+            return result.returncode == 0 and any(result.stdout.strip().endswith(suffix) for suffix in (
+                f" -m pyroller run --request {folder / 'request.json'}",
+                f" {folder / 'llm_launcher.py'} run --request {folder / 'request.json'}"))
         try:
             if not matches() or os.getpgid(pid) != pid:
                 return
@@ -95,6 +96,8 @@ class RunStore:
 
     @staticmethod
     def normalize(record):
+        record.setdefault("options", {}).setdefault("alignment_backend", "whisper")
+        record["options"].setdefault("offline", True)
         record.setdefault("options", {}).setdefault("alignment_mode", "unordered")
         record["options"].setdefault("language", "en")
         if record.get("kind") == "run":

@@ -87,7 +87,7 @@ new Function("require", "exports", compiled)(name => {
     }
     if (name.includes("api/settings")) {
         return {
-            settings: async () => ({ model_download_source: "modelscope", model_proxy_enabled: false }),
+            settings: async () => ({ timing_backend_migration_complete: true, timing_connection_onboarding_complete: true, model_download_source: "modelscope", model_proxy_enabled: false }),
             updateSettings: async value => {
                 if (failSave) throw new Error("settings failed");
                 writes.push(value);
@@ -172,7 +172,7 @@ await click(lang.timingV2.download);
 assert.equal(find(render(), "Fields").props.value.model_download_source, "modelscope");
 assert.equal(find(render(), "Fields").props.value.model_proxy_enabled, false);
 await click(lang.timingV2.download);
-assert.deepEqual(operations[1].kinds, ["whisper", "ctc", "demucs"]);
+assert.deepEqual(operations[1].kinds, ["ctc"]);
 assert.equal(render().props.children, "workspace");
 assert.ok(writes[0].model_onboarding_complete);
 
@@ -289,7 +289,7 @@ let checks = findChecks(render());
 assert.deepEqual(checks.map(row => row.props.checked), [false, true, false]);
 checks[2].props.onChange(true);
 await click(lang.timingV2.download);
-assert.deepEqual(operations[1].kinds, ["whisper", "ctc-zh", "demucs", "ctc-mul"]);
+assert.deepEqual(operations[1].kinds, ["ctc-zh", "ctc-mul"]);
 assert.deepEqual(writes[0].model_prepared_kinds, operations[1].kinds);
 assert.ok(!("auto_timing_v2_options" in writes[0]));
 reset();

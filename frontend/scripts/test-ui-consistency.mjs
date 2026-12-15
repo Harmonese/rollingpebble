@@ -1,3 +1,4 @@
+import * as parser from "@lrc-maker/lrc-parser/build/esm/lrc-parser.js";
 import { transform } from "lightningcss";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -82,6 +83,26 @@ const failed = TaskStatus({ title: "Failed", active: false, error: "Disconnected
 assert.equal(progress(failed), undefined);
 assert.equal(nodes(failed).find(node => node.type === "MessageText").props.role, "alert");
 assert.ok(nodes(failed).some(node => node.props?.children === "Retry"));
+
+// Timing headers reserve space for the current stage/status; secondary details
+// remain readable below the bar instead of competing with the short CTC title.
+const { TimingProgress } = await moduleAt("../src/features/roller/parts/TimingProgress.tsx", {
+    "../../../shared/api/timingV2.js": { isRunActive: run => run.status === "running" },
+});
+const textOf = tree => Array.isArray(tree) ? tree.map(textOf).join("")
+    : tree && typeof tree === "object" ? textOf(tree.props?.children) : String(tree ?? "");
+const timingRun = { status: "running", language: "mul", options: { alignment_backend: "llm" },
+    progress: { stage: "ctc" }, created_at: "2026-12-05T00:00:00Z", updated_at: "2026-12-05T00:00:00Z" };
+let timingCard = TimingProgress({ run: timingRun, lang, clock: Date.parse(timingRun.created_at) + 11000 });
+assert.equal(timingCard.props.title, lang.timingV2.ctc);
+assert.equal(textOf(timingCard.props.summary), lang.timingV2.running);
+assert.ok(textOf(timingCard.props.meta).includes(lang.autoTimingLanguages.mul));
+assert.ok(textOf(timingCard.props.meta).includes(lang.timingV2.llm));
+assert.ok(textOf(timingCard.props.meta).includes("11s"));
+assert.equal(timingCard.props.fraction, undefined, "LLM waiting stages must not invent percentages");
+timingCard = TimingProgress({ run: { ...timingRun, status: "completed", progress: null }, lang, clock: 0 });
+assert.equal(timingCard.props.summary, undefined);
+assert.equal(timingCard.props.active, false);
 
 // Environment checks keep one card across checking, preparation and failed repair.
 const runtimeHooks = hooks();
@@ -419,10 +440,11 @@ console.log(
 );
 
 const toolsHooks = hooks();
+const toolToasts = [];
 const { LrcUtilsPanel } = await moduleAt("../src/features/lrc-utils/LrcUtilsPanel.tsx", {
     react: toolsHooks.api,
     "../../hooks/useMessage.js": { useMessage: () => ["", () => {}, () => {}, false, "info", 0] },
-    "../../ui/Toast.js": { toastPubSub: { pub() {} } },
+    "../../ui/Toast.js": { toastPubSub: { pub(value) { toolToasts.push(value); } } },
 });
 let applied;
 const tools = toolsHooks.render(() =>
@@ -439,6 +461,25 @@ assert.equal(nodes(tools).filter(node => node.type === "button").length, 0);
 const action = nodes(tools).find(node => node.type === "ActionRow" && node.props.title === lang.toast.utils.removeTags);
 // Resolve the first quick tool callback through its shared Button.
 assert.ok(action);
-nodes(action).find(node => node.type === "Button").props.onClick();
+await nodes(action).find(node => node.type === "Button").props.onClick();
 assert.equal(applied, "[00:01.00]Hello");
+const lyricsText = "[ar:Test]\n[00:01.00]Hello";
+const hiddenMetadataText = lyricsText.replace(/^\[[a-z_][a-z0-9_]*:.*\]\n?/gim, "");
+assert.equal(hiddenMetadataText, "[00:01.00]Hello");
+const parsedAfterRemoval = parser.parser(hiddenMetadataText, { trimStart: true, trimEnd: true });
+assert.equal(parsedAfterRemoval.info.has("ar"), false);
+const shellSource = await readFile(new URL("../src/app/WorkspaceShell.tsx", import.meta.url), "utf8");
+assert.match(shellSource, /text=\{lyricsDocumentSyncedText\(preview\.state, prefState, true\)\}/);
+assert.match(shellSource, /text=\{lyricsDocumentSyncedText\(lyrics\.state, prefState, true\)\}/);
 console.log("LRC tools: all actions use shared buttons; lyric transformation callbacks remain functional.");
+let resolveTool;
+const pendingTool = toolsHooks.render(() => LrcUtilsPanel({open:true,text:lyricsText,onClose(){},
+    onApply:()=>new Promise(resolve=>{resolveTool=resolve;})}));
+const pendingAction=nodes(pendingTool).find(node=>node.type==='ActionRow'&&node.props.title===lang.toast.utils.removeTags);
+const beforeToast=toolToasts.length;
+const pendingApply=nodes(pendingAction).find(node=>node.type==='Button').props.onClick();
+assert.equal(toolToasts.length,beforeToast,'No success message while confirmation is pending');
+resolveTool(false);
+await pendingApply;
+assert.equal(toolToasts.length,beforeToast,'Cancelled tool operations must not report success');
+console.log('LRC tools: pending confirmation and cancellation do not announce success.');

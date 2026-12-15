@@ -82,6 +82,24 @@
         "gist": "Github Gist",
         "preferences": "설정"
     },
+    "externalPlayer": {
+        "connect": "Connect",
+        "disconnect": "연결 해제",
+        "netease": "NetEase Cloud Music",
+        "playing": "재생 중",
+        "paused": "일시 정지",
+        "waiting": "연결된 곡의 유효한 재생 위치를 기다리는 중",
+        "offset": "타임스탬프 오프셋(ms)",
+        "follow": "새 곡 따라가기",
+        "confirm": "‘{title}’에 맞춰 새 타임스탬프를 기록할까요? 기존 가사와 타임스탬프는 바뀌지 않습니다.",
+        "useLocal": "Use local audio",
+        "controlFailed": "Playback control failed. Try again.",
+        "rateUnsupported": "This player does not support changing playback speed.",
+        "source": "시스템 플레이어",
+        "syncRate": "Sync speed",
+        "syncRateHint": "Match NetEase's speed. Calibrates Rolling Pebble's clock only.",
+        "systemRate": "System reported"
+    },
     "audio": {
         "loadAudio": "음원 로드하기",
         "play": "재생",
@@ -509,6 +527,9 @@
         "mixed": "mixed",
         "upload": "upload",
         "downloadLRC": "LRC ダウンロード",
+        "lrcSaved": "LRC saved.",
+        "lrcDownloadStarted": "LRC download started. The location follows your browser settings.",
+        "lrcSaveFailed": "Could not save LRC. Please try again.",
         "selectAllCopy": "全選択コピー",
         "copiedToClipboard": "클립보드에 복사했습니다.",
         "copyFailed": "복사 실패.",
@@ -619,7 +640,11 @@
         "markCurrentLine": "Mark current line",
         "insertMarkedLine": "Insert marked lyrics",
         "clearLyricMark": "Clear mark",
-        "undoMarkedLine": "삽입 / 행 삭제 실행 취소"
+        "undoMarkedLine": "가사 / 번역 편집 실행 취소",
+        "audioPanel": "Audio",
+        "lyricsPanel": "Lyrics",
+        "restoreAutoMetadata": "Restore Auto",
+        "restoreAutoMetadataHint": "Allow automatic metadata updates from the current source or next import."
     },
     "about": {
         "hotkeySeekSelected": "선택한 행 시간으로 이동",
@@ -685,6 +710,9 @@
         "unhealthy": "unhealthy"
     },
     "backendMessages": {
+        "timing.llm_config": "Configure the Auto Timing LLM connection in Settings.",
+        "timing.llm_key": "Configure a valid API key for this Auto Timing service.",
+        "timing.llm_unsupported": "Prepare the bundled py-roller 0.11 environment in Settings.",
         "timing.retry_input_changed": "Task inputs changed. Start a new task.",
         "translation.url": "Invalid API or proxy address.",
         "translation.https": "Use HTTPS for remote services.",
@@ -825,6 +853,14 @@
         "runtime.multilingual_failed": "Multilingual pronunciation components are unavailable. Repair in Settings."
     },
     "timingV2": {
+        "alignmentBackend": "Alignment backend",
+        "llmConnection": "LLM Connection",
+        "llmExperimental": "LLM · Experimental",
+        "llm": "LLM matching",
+        "alignment": "Refining timing",
+        "llmHint": "LLM sends lyrics and compressed CTC evidence to your configured service. Audio stays local; only a final review is available.",
+        "llmTimeout": "API timeout (seconds)",
+        "llmOffline": "Use cached LLM responses only",
         "alignmentMode": "Alignment Mode",
         "ordered": "Ordered",
         "unordered": "Unordered",
@@ -918,7 +954,10 @@
         "removeBatch": "Delete all results, drafts and logs in this batch? Projects and applied lyrics will be kept.",
         "submitting": "Submitting task…",
         "batchProgress": "Batch progress: {done} / {total} finished",
-        "selectionChanged": "Project selection changed. Review your selection and start again."
+        "selectionChanged": "Project selection changed. Review your selection and start again.",
+        "backendMigration": "Switch the default Auto Timing backend to LLM? Keep your current mode, language and audio source.",
+        "keepBackend": "Keep current backend",
+        "switchLLM": "Switch to LLM"
     },
     "storageV3": {
         "location": "Location",

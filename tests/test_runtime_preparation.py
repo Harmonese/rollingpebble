@@ -212,8 +212,8 @@ def test_startup_preparation_flag_does_not_install(tmp_path, monkeypatch):
     assert jobs.list() == []
 
 
-@pytest.mark.parametrize("repair,interrupted,expected_install", [(False, False, False), (True, False, True), (False, True, True)])
-def test_installer_reuses_or_rebuilds_without_models(tmp_path, monkeypatch, repair, interrupted, expected_install):
+@pytest.mark.parametrize("repair,interrupted,changed,expected_install", [(False, False, False, False), (True, False, False, True), (False, True, False, True), (False, False, True, True)])
+def test_installer_reuses_or_rebuilds_without_models(tmp_path, monkeypatch, repair, interrupted, changed, expected_install):
     import json
     from rollingpebble.runtime import installer
     from rollingpebble.paths import ensure_storage_layout
@@ -226,12 +226,12 @@ def test_installer_reuses_or_rebuilds_without_models(tmp_path, monkeypatch, repa
     sentinel = executable.parent / "old-broken-file"
     sentinel.touch()
     (root / "runtime.json").write_text(json.dumps({
-        "bundle_fingerprint": "bundle", "prepared_capabilities": ["original"],
+        "bundle_fingerprint": "old-bundle" if changed else "bundle", "prepared_capabilities": ["original"],
         "last_install_status": "running" if interrupted else "ok",
     }))
     resources = tmp_path / "resources"
     resources.mkdir()
-    (resources / "requirements.txt").write_text("py-roller==0.10.3\n")
+    (resources / "requirements.txt").write_text("py-roller==0.11.0\n")
     monkeypatch.setattr(installer, "engine_resources", lambda: resources)
     monkeypatch.setattr(installer, "bundle_fingerprint", lambda: "bundle")
     monkeypatch.setattr(installer, "prepare_bundled_runtime", lambda path: tmp_path / "bundled-python")
@@ -243,7 +243,7 @@ def test_installer_reuses_or_rebuilds_without_models(tmp_path, monkeypatch, repa
         if "venv" in command:
             executable.parent.mkdir(parents=True)
             executable.touch()
-        report = {"runtime_ok": True, "ready": False, "engine_version": "0.10.3",
+        report = {"runtime_ok": True, "ready": False, "engine_version": "0.11.0",
                   "capabilities": {"protocol_versions": [2]}}
         return SimpleNamespace(returncode=1 if "doctor" in command else 0, stdout=json.dumps(report))
     monkeypatch.setattr(installer.subprocess, "run", run)
@@ -252,7 +252,8 @@ def test_installer_reuses_or_rebuilds_without_models(tmp_path, monkeypatch, repa
     assert bool(installs) == expected_install
     if installs:
         assert "--no-index" in installs[0] and "--require-hashes" in installs[0]
-        assert not sentinel.exists()
+        assert sentinel.exists() == changed
+        assert ("--force-reinstall" in installs[0]) == changed
     assert all("download" not in c for c in calls)
     metadata = json.loads((root / "runtime.json").read_text())
     assert metadata["last_install_status"] == "ok"

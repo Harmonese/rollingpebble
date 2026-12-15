@@ -76,7 +76,7 @@ print('Native C++ engine uses the bundled app-local Microsoft runtime.')
 """
             subprocess.run([str(python), "-B", "-c", script], env=env, check=True)
         for language in ("en", "zh", "mul"):
-            result = subprocess.run([str(python), "-B", "-m", "pyroller", "doctor", "--json",
+            result = subprocess.run([str(python), "-B", "-m", "pyroller", "doctor", "--no-config", "--alignment-backend", "whisper", "--json",
                                      "--cache-dir", str(root / "models"), "--language", language, "--audio-mode", "vocals"],
                                     env=env, capture_output=True, text=True, timeout=180)
             report = json.loads(result.stdout)
@@ -84,6 +84,8 @@ print('Native C++ engine uses the bundled app-local Microsoft runtime.')
             print(f"Offline runtime doctor passed: {language}", flush=True)
         subprocess.run([str(python), "-B", str(Path(__file__).with_name("validate_pronunciation.py")),
                         "--python", str(python), "--components", str(engine / "espeak")], env=env, check=True)
+        subprocess.run([sys.executable, "-B", str(Path(__file__).with_name("validate_llm_contract.py")),
+                        "--python", str(python)], env={**env, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "backend")}, check=True)
         print("Lean runtime: relocation, SSL, venv, pip, offline base/Vocals and multilingual components passed.")
 
 

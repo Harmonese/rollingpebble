@@ -1,5 +1,6 @@
 import * as React from "react";
 import { AboutPanel } from "../features/about/AboutPanel.js";
+import { ExternalPlayerProvider } from "../features/audio/ExternalPlayer.js";
 import { SettingsPanel } from "../features/settings/SettingsPanel.js";
 import { audioElementContext } from "../shared/audioElementContext.js";
 import { ConfirmProvider } from "../ui/ConfirmDialog.js";
@@ -74,8 +75,10 @@ export const App: React.FC = () => {
                                         setSettingsOpen(true);
                                     }}
                                 />
-                                <WorkspaceShell />
-                                <Footer />
+                                <ExternalPlayerProvider>
+                                    <WorkspaceShell />
+                                    <Footer />
+                                </ExternalPlayerProvider>
                                 <Toast />
                                 <AboutPanel open={aboutOpen} onClose={() => setAboutOpen(false)} />
                                 <SettingsPanel

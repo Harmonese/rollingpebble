@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { LyricsDocumentAction, LyricsDocumentState } from "../../domain/lyrics/lyricsDocument.js";
 import { LyricsDocumentActionType as ActionType } from "../../domain/lyrics/lyricsDocument.js";
 import { hasTranslation } from "../../domain/lyrics/translationDocument.js";
+import { usePlayback } from "../../features/audio/usePlayback.js";
 import { LyricsEditor } from "../../features/lyrics/LyricsEditor.js";
 import { LyricsSynchronizer } from "../../features/lyrics/LyricsSynchronizer.js";
 import { LyricMarks } from "../../features/lyrics/parts/LyricMarks.js";
 import type { TranslationController } from "../../features/translation/useTranslation.js";
-import { useAudio } from "../../hooks/useAudio.js";
-import { editorDraftError, readEditorRecovery } from "../../shared/editorDraft.js";
+import { afterEditorCommit, readEditorRecovery } from "../../shared/editorDraft.js";
 import { Button } from "../../ui/Button.js";
 import { Tabs } from "../../ui/Tabs.js";
 
@@ -20,12 +20,27 @@ export const LyricsWorkspace: React.FC<{
     preview?: React.ReactNode;
     readOnly?: boolean;
     translation?: TranslationController;
-}> = ({ lang, state, dispatch, includeMetadataTags, onOpenUtils, preview, readOnly = false, translation }) => {
+    metadataProtected?: boolean;
+    onRestoreMetadata?: () => Promise<void>;
+}> = (
+    {
+        lang,
+        state,
+        dispatch,
+        includeMetadataTags,
+        onOpenUtils,
+        preview,
+        readOnly = false,
+        translation,
+        metadataProtected,
+        onRestoreMetadata,
+    },
+) => {
     const [showTranslation, setShowTranslation] = useState(true);
     const locked = useRef(readOnly);
     locked.current = readOnly;
     const safeDispatch = useCallback((action: LyricsDocumentAction) => {
-        if (!locked.current || action.type === ActionType.select) dispatch(action);
+        if (!locked.current || action.type === ActionType.select) return dispatch(action);
     }, [dispatch]);
     const [active, setActive] = useState<"sync" | "editor" | "preview">(() =>
         translation && readEditorRecovery() ? "editor" : "sync"
@@ -33,7 +48,28 @@ export const LyricsWorkspace: React.FC<{
     useEffect(() => {
         if (!preview && active === "preview") setActive("sync");
     }, [Boolean(preview), active]);
-    const audio = useAudio();
+    const audio = usePlayback();
+    useEffect(() => {
+        if (readOnly || active === "preview") return;
+        const undo = (event: KeyboardEvent) => {
+            if (
+                event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey
+                || event.code !== "KeyZ" || (event.target as HTMLElement)?.closest?.(
+                    "input,textarea,select,[contenteditable],[role=dialog]",
+                )
+            ) return;
+            event.preventDefault();
+            if (!event.repeat) {
+                dispatch({
+                    type: event.shiftKey ? ActionType.redoDocument : ActionType.undoDocument,
+                    payload: undefined,
+                });
+            }
+        };
+        window.addEventListener("keydown", undo);
+        return () => window.removeEventListener("keydown", undo);
+    }, [readOnly, active, dispatch]);
+
     const text = state.lyric[state.selectIndex]?.text;
     const marked = state.marks.some((mark) => mark.text === text);
 
@@ -56,7 +92,7 @@ export const LyricsWorkspace: React.FC<{
                     }, ...(preview ? [{ value: "preview" as const, label: lang.timingV2.preview }] : [])]}
                     value={active}
                     onChange={value => {
-                        if (!editorDraftError()) setActive(value);
+                        void afterEditorCommit(() => setActive(value));
                     }}
                 />
                 {active !== "preview" && (
@@ -90,12 +126,13 @@ export const LyricsWorkspace: React.FC<{
                 <LyricMarks
                     marks={state.marks}
                     labels={lang.ui}
-                    disabled={readOnly || active !== "sync" || !audio.duration}
+                    disabled={readOnly || active !== "sync" || !audio.ready}
                     insert={(slot) => {
-                        if (active === "sync" && audio.duration) {
+                        const time = audio.stamp();
+                        if (active === "sync" && time !== undefined) {
                             safeDispatch({
                                 type: ActionType.insertMarkedLine,
-                                payload: { slot, time: audio.currentTime },
+                                payload: { slot, time },
                             });
                         }
                     }}
@@ -121,6 +158,8 @@ export const LyricsWorkspace: React.FC<{
                             includeMetadataTags={includeMetadataTags}
                             onOpenUtils={onOpenUtils}
                             translation={translation}
+                            metadataProtected={metadataProtected}
+                            onRestoreMetadata={onRestoreMetadata}
                         />
                     )}
             </div>

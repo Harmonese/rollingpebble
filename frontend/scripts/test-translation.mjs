@@ -53,7 +53,10 @@ update(A.parse, { text: "Split\nLine\nTwo", options, preserveTranslation: true, 
 assert.equal(state.lyric[0].translation, undefined);
 assert.equal(state.lyric[2].translation, "二");
 update(A.undoParse);
-assert.equal(state, before);
+assert.deepEqual(state.lyric, before.lyric);
+assert.deepEqual(state.info, before.info);
+assert.equal(state.targetLanguage, before.targetLanguage);
+assert.equal(state.selectIndex, before.selectIndex);
 const changed = document.reconcileLines(state.lyric, [{ text: "First modified", time: 9 }, { text: "Two", time: 10 }]);
 assert.equal(changed.lost, 0);
 assert.equal(changed.lines[0].id, ids[0]);
@@ -89,4 +92,51 @@ assert.equal(state.targetLanguage, "");
 assert.equal(document.hasTranslation(state.lyric), false);
 console.log(
     "Translation identities, timing, source edits, duplicate insertion, deletion, undo, ambiguity, recovery and exports passed.",
+);
+
+// One timeline for document replacement, generated translations and row edits.
+state = engine.init(() => ({ text: "[ti:Before]\n[00:00]Original", options, select: 0 }));
+const original = state.lyric;
+const context = { sources: { track: "audio" }, provenance: { source: "manual", lrclib_id: null } };
+update(A.transaction, {
+    actions: [{ type: A.parse, payload: { text: "[ti:After]\nNew", options } }],
+    before: context,
+    context: { sources: { track: "lyrics" }, provenance: { source: "lrclib", lrclib_id: 9 } },
+});
+const replaced = state.lyric;
+update(A.translate, { target: "zh", lines: [{ id: state.lyric[0].id, text: "新" }] });
+update(A.deleteLine);
+update(A.undoDocument);
+assert.equal(state.lyric[0].translation, "新");
+update(A.undoDocument);
+assert.deepEqual(state.lyric, replaced);
+update(A.undoDocument);
+assert.deepEqual(state.lyric, original);
+assert.equal(state.info.get("ti"), "Before");
+assert.deepEqual(state.documentContext, context);
+update(A.redoDocument);
+assert.equal(state.info.get("ti"), "After");
+assert.equal(state.documentContext.provenance.lrclib_id, 9);
+update(A.markLine, {});
+assert.equal(state.redoHistory.length, 2, "Marks and selection are not document edits");
+update(A.info, { name: "ti", value: "Manual" });
+assert.equal(state.redoHistory.length, 0, "New edits invalidate redo");
+for (let i = 0; i < 120; i++) update(A.time, i);
+assert.equal(state.undoHistory.length, 100);
+update(A.parse, { text: "Other project", options });
+assert.equal(state.undoHistory.length, 0);
+update(A.undoDocument);
+assert.equal(state.lyric[0].text, "Other project");
+update(A.transaction, { actions: [], context: { sources: { track: "audio", album: null } } });
+update(A.transaction, { actions: [{ type: A.info, payload: { name: "tool", value: "Rolling Pebble" } }],
+    context: { sources: { track: "audio", album: null } } });
+const stableState = state, stableContext = state.documentContext;
+for (let i = 0; i < 120; i++) {
+    update(A.transaction, { actions: [{ type: A.info, payload: { name: "tool", value: "Rolling Pebble" } }],
+        context: { sources: { album: null, track: "audio" } } });
+    assert.equal(state, stableState, "Unchanged synchronizer metadata must not cause a render feedback loop");
+    assert.equal(state.documentContext, stableContext, "Equivalent ownership must reuse its context object");
+}
+console.log(
+    "Document history: atomic replacement/context, translation, mixed row edits, redo, bounds and workspace reset passed.",
 );

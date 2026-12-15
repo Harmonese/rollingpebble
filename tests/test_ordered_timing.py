@@ -68,11 +68,11 @@ def test_ordered_final_arrays_must_match(tmp_path):
 
 def test_settings_defaults_and_history(tmp_path):
     store = SettingsStore(tmp_path)
-    assert Options().alignment_mode == "ordered"
+    assert Options(alignment_backend="whisper", offline=True, ).alignment_mode == "ordered"
     assert store.read().auto_timing_v2_options["alignment_mode"] == "ordered"
     store.path.write_text('{"auto_timing_v2_options":{"cpu_threads":8}}')
     old = store.read()
-    assert old.auto_timing_v2_options == {"cpu_threads": 8, "alignment_mode": "unordered", "language": "auto"}
+    assert old.auto_timing_v2_options == {"cpu_threads": 8, "alignment_mode": "unordered", "language": "auto", "alignment_backend": "whisper", "offline": True}
     store.write(old)
     assert store.read().auto_timing_v2_options["alignment_mode"] == "unordered"
     assert store.reset_defaults().auto_timing_v2_options["alignment_mode"] == "ordered"
@@ -89,7 +89,7 @@ def test_fresh_layout_keeps_new_default(tmp_path):
 def test_request_explicit_mode(tmp_path, mode):
     from rollingpebble.auto_timing.contracts import RunRequest
     service, _ = service_fixture(tmp_path)
-    record, _ = service._record(RunRequest(project_id="p1", options=Options(alignment_mode=mode)))
+    record, _ = service._record(RunRequest(project_id="p1", options=Options(alignment_backend="whisper", offline=True, alignment_mode=mode)))
     request = json.loads((service.store.folder(record["id"]) / "request.json").read_text())
     assert request["options"]["alignment_mode"] == mode
 

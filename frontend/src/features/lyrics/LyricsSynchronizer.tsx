@@ -9,23 +9,29 @@ import {
     type LyricsDocumentLine as ILyric,
     type LyricsDocumentState as IState,
 } from "../../domain/lyrics/lyricsDocument.js";
-import { useAudio } from "../../hooks/useAudio.js";
 import { useKeyBindings } from "../../hooks/useKeyBindings.js";
 import { appContext, AppContextBits } from "../../shared/appContext.js";
-import { currentTimePubSub } from "../../shared/audioPlaybackEvents.js";
 import type { PreferenceState as PrefState } from "../../shared/preferences.js";
 import { readSessionText, writeSessionText } from "../../storage/browserStorage.js";
 import { InputAction } from "../../utils/input-action.js";
 import { isKeyboardElement } from "../../utils/is-keyboard-element.js";
 import { getMatchedAction } from "../../utils/keybindings.js";
 import { blocksSynchronizerKeys, lyricMarkKey, synchronizerCommand } from "../../utils/lyricMarkKeys.js";
+import { usePlayback } from "../audio/usePlayback.js";
 import { AsidePanel } from "./parts/AsidePanel.js";
 import { PlaybackCursor } from "./parts/PlaybackCursor.js";
 import { SyncMode } from "./syncMode.js";
 
-const SpaceButton: React.FC<{ sync: () => void; label: string }> = ({ sync, label }) => {
+const SpaceButton: React.FC<{ sync: () => void; label: string; disabled?: boolean }> = ({ sync, label, disabled }) => {
     return (
-        <button className="space-button" type="button" aria-label={label} title={label} onClick={sync}>
+        <button
+            className="space-button"
+            type="button"
+            aria-label={label}
+            title={label}
+            onClick={sync}
+            disabled={disabled}
+        >
             {label}
         </button>
     );
@@ -41,7 +47,11 @@ interface ISynchronizerProps {
 export const LyricsSynchronizer: React.FC<ISynchronizerProps> = (
     { state, dispatch, readOnly = false, showTranslation = true },
 ) => {
-    const audio = useAudio();
+    const audio = usePlayback();
+    const externalActive = audio.external;
+    const externalRead = useCallback(() => audio.ready ? audio.currentTime : undefined, [audio]);
+    const externalDuration = audio.duration;
+    const stamp = useCallback(() => audio.stamp(), [audio]);
     const locked = useRef(readOnly);
     locked.current = readOnly;
     const self = useRef(Symbol(LyricsSynchronizer.name));
@@ -99,30 +109,32 @@ export const LyricsSynchronizer: React.FC<ISynchronizerProps> = (
 
     useEffect(() => {
         if (readOnly) return;
-        dispatch({ type: ActionType.refresh, payload: audio.currentTime });
-    }, [lyric, dispatch, audio, readOnly]);
+        dispatch({ type: ActionType.refresh, payload: externalActive ? externalRead?.() ?? -1 : audio.currentTime });
+    }, [lyric, dispatch, audio, readOnly, externalActive, externalRead]);
 
     useEffect(() => {
         if (readOnly) return;
-        return currentTimePubSub.sub(self.current, (time) => {
-            dispatch({ type: ActionType.refresh, payload: time });
+        return audio.subscribe(self.current, (time) => {
+            dispatch({ type: ActionType.refresh, payload: time ?? -1 });
         });
-    }, [dispatch, readOnly]);
+    }, [audio, dispatch, readOnly, externalActive]);
 
     const sync = useCallback(() => {
-        if (locked.current || !audio.duration) {
+        const time = stamp();
+        if (locked.current || time === undefined) {
             return;
         }
 
         dispatch({
             type: ActionType.next,
-            payload: audio.currentTime,
+            payload: time,
         });
-    }, [dispatch, readOnly]);
+    }, [dispatch, stamp]);
 
     const adjust = useCallback(
         (ev: KeyboardEvent | React.MouseEvent, offset: number, index: number) => {
-            if (locked.current || !audio.duration) {
+            const duration = externalActive ? externalDuration : audio.duration;
+            if (locked.current || !duration || !audio.ready) {
                 return;
             }
 
@@ -137,17 +149,19 @@ export const LyricsSynchronizer: React.FC<ISynchronizerProps> = (
                 payload: audio.step(ev, offset, selectTime),
             });
         },
-        [dispatch, lyric, readOnly],
+        [audio, dispatch, lyric, externalActive, externalDuration],
     );
 
     const insertMarked = useCallback((slot: number) => {
-        if (locked.current || !audio.duration) return;
-        dispatch({ type: ActionType.insertMarkedLine, payload: { slot, time: audio.currentTime } });
-    }, [audio, dispatch, readOnly]);
+        const time = stamp();
+        if (locked.current || time === undefined) return;
+        dispatch({ type: ActionType.insertMarkedLine, payload: { slot, time } });
+    }, [stamp, dispatch]);
 
     useEffect(() => {
         if (readOnly) return;
         function onKeydown(ev: KeyboardEvent): void {
+            if (ev.defaultPrevented) return;
             if (locked.current) return;
             if (isKeyboardElement(ev.target)) {
                 return;
@@ -170,8 +184,11 @@ export const LyricsSynchronizer: React.FC<ISynchronizerProps> = (
                 ev.preventDefault();
                 if (!ev.repeat) {
                     if (command === "selectPlaying") {
-                        if (!lyric.some((line) => line.time !== undefined && line.time <= audio.currentTime)) return;
-                        dispatch({ type: ActionType.selectPlaying, payload: audio.currentTime });
+                        const time = externalActive ? externalRead?.() : audio.currentTime;
+                        if (time === undefined || !lyric.some((line) => line.time !== undefined && line.time <= time)) {
+                            return;
+                        }
+                        dispatch({ type: ActionType.selectPlaying, payload: time });
                         setSelectionRequest((value) => value + 1);
                     } else {
                         dispatch({
@@ -237,7 +254,19 @@ export const LyricsSynchronizer: React.FC<ISynchronizerProps> = (
         return (): void => {
             document.removeEventListener("keydown", onKeydown);
         };
-    }, [adjust, dispatch, keyBindings, selectIndex, sync, insertMarked, lyric, audio, readOnly]);
+    }, [
+        adjust,
+        dispatch,
+        keyBindings,
+        selectIndex,
+        sync,
+        insertMarked,
+        lyric,
+        audio,
+        readOnly,
+        externalActive,
+        externalRead,
+    ]);
 
     const onLineClick = useCallback(
         (ev: React.MouseEvent<HTMLUListElement & HTMLLIElement>) => {
@@ -258,7 +287,7 @@ export const LyricsSynchronizer: React.FC<ISynchronizerProps> = (
         (ev: React.MouseEvent<HTMLUListElement | HTMLLIElement>) => {
             ev.stopPropagation();
 
-            if (locked.current || !audio.duration) {
+            if (locked.current || !audio.ready) {
                 return;
             }
 
@@ -270,7 +299,7 @@ export const LyricsSynchronizer: React.FC<ISynchronizerProps> = (
                 adjust(ev, 0, key);
             }
         },
-        [adjust, readOnly],
+        [adjust, audio, externalActive],
     );
 
     const LyricLineIter = useCallback(
@@ -342,11 +371,13 @@ export const LyricsSynchronizer: React.FC<ISynchronizerProps> = (
                 <AsidePanel
                     syncMode={syncMode}
                     setSyncMode={setSyncMode}
-                    lrcDispatch={dispatch}
+                    state={state}
                     prefState={prefState}
                 />
             )}
-            {!readOnly && prefState.screenButton && <SpaceButton sync={sync} label={lang.ui.spaceKey} />}
+            {!readOnly && prefState.screenButton && (
+                <SpaceButton sync={sync} label={lang.ui.spaceKey} disabled={!audio.ready} />
+            )}
         </>
     );
 };

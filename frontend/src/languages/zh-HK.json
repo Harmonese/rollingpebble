@@ -82,6 +82,24 @@
         "gist": "Github Gist",
         "preferences": "設定"
     },
+    "externalPlayer": {
+        "connect": "連接",
+        "disconnect": "中斷連線",
+        "netease": "網易雲音樂",
+        "playing": "播放中",
+        "paused": "已暫停",
+        "waiting": "正在等候已連線曲目的有效時間軸",
+        "offset": "打軸偏移（毫秒）",
+        "follow": "跟隨新曲目",
+        "confirm": "改為跟隨「{title}」記錄新時間戳？現有歌詞及時間戳不會變更。",
+        "useLocal": "使用本機音訊",
+        "controlFailed": "播放控制失敗，請重試。",
+        "rateUnsupported": "此播放器不支援倍速調整。",
+        "source": "系統播放器",
+        "syncRate": "同步速度",
+        "syncRateHint": "與網易雲的倍速保持一致，僅校準 Rolling Pebble 的時鐘。",
+        "systemRate": "系統回報"
+    },
     "audio": {
         "loadAudio": "匯入音訊",
         "play": "播放",
@@ -509,6 +527,9 @@
         "mixed": "混合",
         "upload": "上傳",
         "downloadLRC": "下載 LRC",
+        "lrcSaved": "LRC 已儲存。",
+        "lrcDownloadStarted": "已開始下載 LRC，儲存位置由瀏覽器設定決定。",
+        "lrcSaveFailed": "LRC 儲存失敗，請重試。",
         "selectAllCopy": "全选複製",
         "copiedToClipboard": "已複製到剪貼簿。",
         "copyFailed": "複製失敗。",
@@ -619,7 +640,11 @@
         "markCurrentLine": "標記目前行",
         "insertMarkedLine": "插入標記歌詞",
         "clearLyricMark": "清除標記",
-        "undoMarkedLine": "復原插入 / 整行刪除"
+        "undoMarkedLine": "復原歌詞／譯文修改",
+        "audioPanel": "音訊",
+        "lyricsPanel": "歌詞",
+        "restoreAutoMetadata": "恢復自動",
+        "restoreAutoMetadataHint": "解除手動保護，跟隨目前音源；無音源時等待下一次匯入。"
     },
     "about": {
         "hotkeySeekSelected": "跳到選取行時間",
@@ -685,6 +710,9 @@
         "unhealthy": "異常"
     },
     "backendMessages": {
+        "timing.llm_config": "請在設定中配置自動打軸的大型語言模型連線。",
+        "timing.llm_key": "請為此自動打軸服務配置有效的 API 金鑰。",
+        "timing.llm_unsupported": "請在設定中準備隨附的 py-roller 0.11 環境。",
         "timing.retry_input_changed": "工作輸入已變更，請開始新工作。",
         "translation.url": "API 或代理位址無效。",
         "translation.https": "遠端服務請使用 HTTPS。",
@@ -825,6 +853,14 @@
         "runtime.multilingual_failed": "多語言發音元件不可用，請在設定中修復。"
     },
     "timingV2": {
+        "alignmentBackend": "對齊後端",
+        "llmConnection": "大型語言模型連線",
+        "llmExperimental": "大型語言模型 · 實驗性",
+        "llm": "大型語言模型匹配",
+        "alignment": "精修時間軸",
+        "llmHint": "LLM 會將歌詞及壓縮 CTC 聲學證據傳送至設定的服務；音訊留在本機，僅提供最終審閱結果。",
+        "llmTimeout": "API 逾時（秒）",
+        "llmOffline": "僅使用快取的大型語言模型回應",
         "alignmentMode": "對齊模式",
         "ordered": "按歌詞順序",
         "unordered": "不限定順序",
@@ -918,7 +954,10 @@
         "removeBatch": "刪除此批次的全部結果、草稿與日誌？專案及已套用的歌詞將保留。",
         "submitting": "正在提交工作…",
         "batchProgress": "批次進度：已結束 {done} / {total}",
-        "selectionChanged": "專案清單已變更，請檢查勾選後重新開始。"
+        "selectionChanged": "專案清單已變更，請檢查勾選後重新開始。",
+        "backendMigration": "是否將 Auto Timing 預設後端改為 LLM？保留目前的模式、語言與音源。",
+        "keepBackend": "保留目前後端",
+        "switchLLM": "改用 LLM"
     },
     "storageV3": {
         "location": "儲存位置",

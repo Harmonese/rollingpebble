@@ -1,3 +1,4 @@
+import { parser } from "@lrc-maker/lrc-parser";
 import { useContext, useEffect, useRef, useState } from "react";
 import {
     type LyricsDocumentAction,
@@ -14,7 +15,7 @@ import {
     type TranslationJob,
 } from "../../shared/api/translation.js";
 import { appContext } from "../../shared/appContext.js";
-import { editorDraftError } from "../../shared/editorDraft.js";
+import { EDITOR_DRAFT_CHANGED, editorDraftError, readEditorRecovery } from "../../shared/editorDraft.js";
 import { useConfirmDialog } from "../../ui/ConfirmDialog.js";
 
 export function useTranslation(
@@ -22,13 +23,13 @@ export function useTranslation(
     dispatch: React.Dispatch<LyricsDocumentAction>,
     workspaceId: string,
 ) {
-    const { lang, prefState } = useContext(appContext);
+    const { lang, prefState, trimOptions } = useContext(appContext);
     const confirm = useConfirmDialog();
     const [source, setSource] = useState(() => localStorage.getItem("translation.source") || "auto");
     const [target, setTarget] = useState(() => localStorage.getItem("translation.target") || prefState.lang || "en-US");
     useEffect(() => {
         if (state.targetLanguage) setTarget(state.targetLanguage);
-    }, [workspaceId]);
+    }, [workspaceId, state.targetLanguage]);
     const [job, setJob] = useState<TranslationJob | null>(null);
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
@@ -106,6 +107,16 @@ export function useTranslation(
     useEffect(() => {
         if (pending.current?.valid && pending.current.identity !== identity()) void cancel();
     }, [state.lyric, state.targetLanguage, workspaceId, target, source]);
+    useEffect(() => {
+        const changed = () => {
+            const draft = readEditorRecovery();
+            if (!pending.current?.valid || draft?.mode !== "text") return;
+            const text = parser(draft.texts[0], trimOptions).lyric.map(line => line.text);
+            if (JSON.stringify(text) !== JSON.stringify(live.current.state.lyric.map(line => line.text))) void cancel();
+        };
+        window.addEventListener(EDITOR_DRAFT_CHANGED, changed);
+        return () => window.removeEventListener(EDITOR_DRAFT_CHANGED, changed);
+    }, [workspaceId, trimOptions]);
     useEffect(() => {
         mounted.current = true;
         return () => {

@@ -32,7 +32,7 @@ export const LrclibPanel: React.FC<{
     workspaceId: string;
     project: ProjectModel | null;
     editorMeta: MetaModel;
-    onImportText: (text: string, origin?: { source: string; lrclib_id: number | null }) => void;
+    onImportText: (text: string, origin?: { source: string; lrclib_id: number | null }) => unknown | Promise<unknown>;
 }> = ({ project, editorMeta, onImportText, panelSessionId, workspaceId }) => {
     const [library, setLibrary] = useState<LibraryKind>("lrclib");
     const { meta, updateMeta, query, updateQuery } = useProjectMetadataSeed({
@@ -147,7 +147,7 @@ export const LrclibPanel: React.FC<{
                 plain_lyrics: plainLyrics,
                 synced_lyrics: syncedLyrics,
             });
-            onImportText(text, { source: "lrclib", lrclib_id: record.id ?? null });
+            if (await onImportText(text, { source: "lrclib", lrclib_id: record.id ?? null }) === false) return;
             toastPubSub.pub({ type: "success", text: t.lrclib.imported });
         } catch (error) {
             setMessage(backendMessageText(error, lang.backendMessages), "error");
@@ -179,7 +179,7 @@ export const LrclibPanel: React.FC<{
         if (!raw) return;
         try {
             const text = raw;
-            onImportText(text, { source: "local file", lrclib_id: null });
+            if (await onImportText(text, { source: "local file", lrclib_id: null }) === false) return;
             toastPubSub.pub({
                 type: "success",
                 text: t.lrclib.importedEditor.replace("{name}", localFileName || "local lyrics"),
@@ -334,7 +334,7 @@ export const LrclibPanel: React.FC<{
                         if (!valid() || !isCurrent()) return;
                         const lrc = result.lyric || result.tlyric;
                         if (lrc) {
-                            onImportText(lrc);
+                            if (await onImportText(lrc) === false) return;
                             setMessage("");
                             toastPubSub.pub({
                                 type: "success",
@@ -365,7 +365,7 @@ export const LrclibPanel: React.FC<{
     );
 
     return (
-        <Panel title={u.importLyrics} className="lyrics-import-card">
+        <Panel title={u.lyricsPanel} className="lyrics-import-card">
             <Tabs
                 ariaLabel="Lyric libraries"
                 items={[{ value: "lrclib", label: u.lrclib }, { value: "netease", label: u.netease }, {

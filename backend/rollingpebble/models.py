@@ -262,7 +262,9 @@ class LocalPathResponse(BaseModel):
 class RuntimeSettingsModel(BaseModel):
     translation_connection: dict = Field(default_factory=dict)
     storage_layout_version: int = 3
-    auto_timing_v2_options: dict = Field(default_factory=lambda: {"alignment_mode": "ordered", "language": "auto"})
+    auto_timing_v2_options: dict = Field(default_factory=lambda: {"alignment_backend": "llm", "alignment_mode": "ordered", "language": "auto", "offline": False})
+    timing_backend_migration_complete: bool = True
+    timing_connection_onboarding_complete: bool = False
     model_prepared_kinds: list[Literal["whisper", "ctc", "ctc-zh", "ctc-mul", "demucs"]] = Field(default_factory=lambda: ["whisper", "ctc", "demucs"])
 
     auto_roller_profile: Literal["auto"] = "auto"
@@ -325,6 +327,8 @@ class AutoRollerRuntimeResponse(BaseModel):
 
 
 class RuntimeSettingsUpdateRequest(BaseModel):
+    timing_backend_migration_complete: bool | None = None
+    timing_connection_onboarding_complete: bool | None = None
     auto_timing_v2_options: dict | None = None
 
     auto_fill_lyrics_library_from_project_metadata: bool | None = None

@@ -31,6 +31,7 @@ type Options = {
     select: (index: number) => void;
     error: (kind: "structure" | "timestamp" | null) => void;
     draft?: (texts: string[] | null) => void;
+    undoDocument?: (redo: boolean) => void;
 };
 
 /** Two continuous documents. Layout decoration never changes clipboard text. */
@@ -194,6 +195,10 @@ export class PairedEditors {
         });
     }
     undo(redo: boolean) {
+        if (this.options.undoDocument && this.validate(false)) {
+            this.options.undoDocument(redo);
+            return true;
+        }
         const from = redo ? this.redoStack : this.undoStack;
         const next = from.pop();
         if (!next) return true;

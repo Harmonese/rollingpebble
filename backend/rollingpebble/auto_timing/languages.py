@@ -27,6 +27,8 @@ def resolve_language(python, text, requested, env):
 
 def engine_options(options, language):
     result = dict(options, language=language)
+    if options.get("alignment_backend", "whisper") == "llm":
+        result.pop("whisper_model", None)
     kind = CTC_KINDS[language]
     result.pop("ctc_model", None)
     if path := options.get(MODEL_PATH_KEYS[kind]):
@@ -40,9 +42,17 @@ def required_models(options):
     if options.get("language") not in CTC_KINDS:
         from rollingpebble.messages import AppError
         raise AppError("timing.language", "Resolve lyric language before checking models.")
-    result = [] if options.get("whisper_model") else ["whisper"]
+    result = [] if options.get("alignment_backend") == "llm" or options.get("whisper_model") else ["whisper"]
     if not options.get("ctc_model"):
         result.append(CTC_KINDS[options["language"]])
     if options.get("audio_mode") == "vocals":
         result.append("demucs")
     return result
+
+
+def startup_models(options):
+    """Potential startup requirements; Auto checks installed CTCs, never guesses lyrics."""
+    language = options.get("language", "auto")
+    ctc = [CTC_KINDS[language]] if language in CTC_KINDS else list(MODEL_LANGUAGES)
+    return (["whisper"] if options.get("alignment_backend", "llm") == "whisper" else []) + ctc + (
+        ["demucs"] if options.get("audio_mode") == "vocals" else [])

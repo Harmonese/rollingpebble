@@ -112,7 +112,7 @@ def validate(app: Path, log_dir: Path, data_dir: Path | None = None):
                         time.sleep(1)
                         continue
                     assert report["health"]["ok"] and runtime["available"], report
-                    assert runtime["startup_preparation"] and runtime["version"] == "0.10.3", report
+                    assert runtime["startup_preparation"] and runtime["version"] == "0.11.0", report
                     assert str(data) in runtime["runtime_python"], report
                     asset = re.search(r'<script type="module"[^>]*src="([^"]+)"', get("/").decode())
                     assert asset and len(get(asset[1])) > 1000

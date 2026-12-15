@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import ts from "typescript";
 let slots = [], cursor = 0, effects = [], cleanups = [];
 const actions = [], events = new Map();
+let external;
 const audio = {
     duration: 100,
     currentTime: 5,
@@ -14,7 +15,7 @@ const prefState = { fixed: 2, screenButton: true };
 const react = {
     memo: fn => fn,
     useCallback: fn => fn,
-    useContext: () => ({ prefState, lang: { ui: {}, translation: {} }, trimOptions: {} }),
+    useContext: () => ({ prefState, lang: { ui: { restoreAutoMetadata:"Restore Auto", restoreAutoMetadataHint:"Restore automatic metadata" }, translation: {} }, trimOptions: {} }),
     useMemo: fn => fn(),
     useRef: value => slots[cursor++] ??= { current: value },
     useState(value) {
@@ -51,7 +52,11 @@ const common = name => {
             lyricsDocumentSyncedText: () => "[00:01.00]Line",
         };
     }
+    if (name.includes("usePlayback")) return { usePlayback: () => ({ ...audio, external: Boolean(external?.active), ready: external?.active ? external.ready : Boolean(audio.duration), subscribe: (_, fn) => { subscribers++; return () => subscribers--; }, stamp: () => external?.active ? external.read(true) : audio.currentTime }) };
     if (name.includes("useAudio")) return { useAudio: () => audio };
+    if (name.includes("ExternalPlayer")) {
+        return { useExternalPlayer: () => external, externalTime: { sub: () => () => {} } };
+    }
     if (name.includes("useKeyBindings")) return { useKeyBindings: () => [] };
     if (name.includes("appContext")) return { appContext: {}, AppContextBits: {} };
     if (name.includes("audioPlaybackEvents")) {
@@ -134,6 +139,21 @@ render(() => LyricsSynchronizer({ state, dispatch, readOnly: true }));
 assert.equal(subscribers, 0);
 assert.equal(events.has("keydown"), false);
 reset();
+audio.duration = 0;
+external = { active: true, ready: true, read: calibrated => calibrated ? 12.25 : 12 };
+tree = render(() => LyricsSynchronizer({ state, dispatch }));
+nodes(tree).find(node => node.props?.sync).props.sync();
+assert.deepEqual(actions.at(-1), { type: "next", payload: 12.25 });
+external = { active: true, ready: false, read: () => undefined };
+tree = render(() => LyricsSynchronizer({ state, dispatch }));
+const blocked = nodes(tree).find(node => node.props?.sync);
+assert.equal(blocked.props.disabled, true);
+actions.length = 0;
+blocked.props.sync();
+assert.deepEqual(actions, []);
+external = undefined;
+audio.duration = 100;
+reset();
 const { LyricsEditor } = await compile("../src/features/lyrics/LyricsEditor.tsx");
 tree = render(() =>
     LyricsEditor({
@@ -188,3 +208,13 @@ pending[3].resolve({ matches: true });
 await Promise.resolve();
 assert.equal(binding(), "matched");
 console.log("Read-only review rendering, edit guards, audio isolation and binding races passed");
+
+reset();
+let restored = 0;
+const metadataEditor = readOnly => render(() => LyricsEditor({lrcState:state,lrcDispatch:dispatch,readOnly,metadataProtected:true,onRestoreMetadata:async()=>{restored++;}}));
+let editorTree=metadataEditor(false);
+const restore=nodes(editorTree).find(node=>node.props?.children==="Restore Auto");
+assert.ok(restore);restore.props.onClick();assert.equal(restored,1);
+editorTree=metadataEditor(true);
+assert.equal(nodes(editorTree).some(node=>node.props?.children==="Restore Auto"),false);
+console.log("Restore Auto UI: ordinary editor action is available for manual fields and absent from read-only review.");
